@@ -19,7 +19,8 @@ namespace
 namespace wvac
 {
     CableRing::CableRing() noexcept :
-        m_storage(nullptr)
+        m_storage(nullptr),
+        m_blockReasons(0)
     {
         KeInitializeSpinLock(&m_lock);
     }
@@ -54,6 +55,8 @@ namespace wvac
             return MapCoreStatus(status);
         }
         m_storage = storage;
+        m_blockReasons = static_cast<ULONG>(CableBlockReason::NoRenderStream);
+        m_core.SetCopyProtected(true);
         return STATUS_SUCCESS;
     }
 
@@ -67,6 +70,7 @@ namespace wvac
             m_core.Reset();
             m_core.Detach();
             m_storage = nullptr;
+            m_blockReasons = 0;
         }
         KeReleaseSpinLock(&m_lock, oldIrql);
 
@@ -102,11 +106,24 @@ namespace wvac
         KeReleaseSpinLock(&m_lock, oldIrql);
     }
 
-    void CableRing::SetCopyProtected(BOOLEAN copyProtected) noexcept
+    void CableRing::SetBlockReason(CableBlockReason reason, BOOLEAN blocked) noexcept
     {
         KIRQL oldIrql;
         KeAcquireSpinLock(&m_lock, &oldIrql);
-        m_core.SetCopyProtected(copyProtected != FALSE);
+        const ULONG reasonValue = static_cast<ULONG>(reason);
+        const ULONG oldReasons = m_blockReasons;
+        if (blocked != FALSE)
+        {
+            m_blockReasons |= reasonValue;
+        }
+        else
+        {
+            m_blockReasons &= ~reasonValue;
+        }
+        if (m_blockReasons != oldReasons)
+        {
+            m_core.SetCopyProtected(m_blockReasons != 0);
+        }
         KeReleaseSpinLock(&m_lock, oldIrql);
     }
 
@@ -119,8 +136,18 @@ namespace wvac
         return statistics;
     }
 
+    VirtualCableTransport::VirtualCableTransport() noexcept :
+        m_initialized(FALSE)
+    {
+    }
+
     NTSTATUS VirtualCableTransport::Initialize() noexcept
     {
+        if (m_initialized != FALSE)
+        {
+            return STATUS_INVALID_DEVICE_STATE;
+        }
+
         NTSTATUS status = m_cableA.Initialize(kFrameBytes, kCapacityBytes);
         if (!NT_SUCCESS(status))
         {
@@ -132,6 +159,10 @@ namespace wvac
         {
             m_cableA.Destroy();
         }
+        else
+        {
+            m_initialized = TRUE;
+        }
         return status;
     }
 
@@ -139,10 +170,15 @@ namespace wvac
     {
         m_cableB.Destroy();
         m_cableA.Destroy();
+        m_initialized = FALSE;
     }
 
     CableRing* VirtualCableTransport::Get(CableId cableId) noexcept
     {
+        if (m_initialized == FALSE)
+        {
+            return nullptr;
+        }
         if (cableId == CableId::A)
         {
             return &m_cableA;
@@ -152,5 +188,17 @@ namespace wvac
             return &m_cableB;
         }
         return nullptr;
+    }
+
+    void VirtualCableTransport::SetAdapterAvailable(BOOLEAN available) noexcept
+    {
+        if (m_initialized == FALSE)
+        {
+            return;
+        }
+
+        const BOOLEAN blocked = available == FALSE ? TRUE : FALSE;
+        m_cableA.SetBlockReason(CableBlockReason::AdapterUnavailable, blocked);
+        m_cableB.SetBlockReason(CableBlockReason::AdapterUnavailable, blocked);
     }
 }

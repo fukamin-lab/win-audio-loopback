@@ -10,6 +10,6 @@
 - License: Microsoft Public License (`MS-PL`)
 - Upstream `LICENSE` SHA-256: `507cee67cffb838349ee0e6209debd40686f81d5d1073088ab80c5fd8a17c5eb`
 
-The repository imports 27 exact, unmodified files from that snapshot under `third_party/sysvad`. The file allowlist and SHA-256 values are fixed in `third_party/sysvad-provenance.json`. APO, sideband, savedata, tone generator, sample endpoint tables, and package files are not imported. Any product patch must keep the upstream hash and record the resulting local hash before it is used for a build.
+The repository imports 27 exact, unmodified files from that snapshot under `third_party/sysvad`. The file allowlist and SHA-256 values are fixed in `third_party/sysvad-provenance.json`. APO, sideband, savedata, tone generator, sample endpoint tables, and package files are not imported. The intentionally modified derivative lives separately under `driver/sysvad`; its patch history is recorded by Git while the upstream raw hashes remain unchanged.
 
 No Microsoft name, logo, or trademark is licensed for this product.

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 
 test("kernel transport owns two distinct CableRing members", async () => {
@@ -12,10 +12,201 @@ test("kernel transport owns two distinct CableRing members", async () => {
   assert.doesNotMatch(header, /static\s+CableRing/);
   assert.match(header, /kCapacityBytes/);
   assert.match(header, /KSPIN_LOCK m_lock/);
-  assert.match(header, /SetCopyProtected/);
+  assert.match(header, /SetBlockReason/);
+  assert.match(header, /NoRenderStream/);
+  assert.match(header, /ContentProtection/);
+  assert.match(header, /LoopbackProtection/);
+  assert.match(header, /AdapterUnavailable/);
   assert.match(header, /CableRing\* Get/);
   assert.match(header, /shared\/CableRingCore\.h/);
   assert.match(header, /core::CableRingCore m_core/);
+});
+
+async function listFiles(directoryUrl) {
+  const entries = await readdir(directoryUrl, { withFileTypes: true });
+  const files = [];
+  for (const entry of entries) {
+    const child = new URL(`${entry.name}${entry.isDirectory() ? "/" : ""}`, directoryUrl);
+    if (entry.isDirectory()) {
+      files.push(...(await listFiles(child)));
+    } else {
+      files.push(child);
+    }
+  }
+  return files;
+}
+
+test("product SysVAD fork removes sample audio generation and capture sinks", async () => {
+  const files = await listFiles(new URL("../driver/sysvad/", import.meta.url));
+  assert.ok(files.length >= 30);
+  const forbidden =
+    /savedata|tonegenerator|donotcreatedatafiles|disabletonegenerator|hostcapturetone|loopbackcapturetone/i;
+  for (const file of files) {
+    const source = await readFile(file, "utf8");
+    assert.doesNotMatch(source, forbidden, file.pathname);
+    assert.doesNotMatch(source, /Meeting\s*Copilot|Zoom|ChatGPT/i, file.pathname);
+  }
+});
+
+test("DriverEntry has no dependency on removed registry settings", async () => {
+  const adapter = await readFile(
+    new URL("../driver/sysvad/adapter.cpp", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    adapter,
+    /IoOpenDriverRegistryKey|DriverRegKeyParameters|GetRegistrySettings|g_RegistryPath/,
+  );
+  assert.match(adapter, /WdfDriverCreate\([\s\S]*PcInitializeAdapterDriver\(/);
+});
+
+test("four endpoint pairs bind explicitly to two independent cables", async () => {
+  const miniPairs = await readFile(
+    new URL("../driver/sysvad/minipairs.h", import.meta.url),
+    "utf8",
+  );
+  const expected = [
+    ["CableAPlayback", "eCableAPlaybackDevice", "CableId::A", "CableEndpointPlayback"],
+    ["CableARecording", "eCableARecordingDevice", "CableId::A", "CableEndpointRecording"],
+    ["CableBPlayback", "eCableBPlaybackDevice", "CableId::B", "CableEndpointPlayback"],
+    ["CableBRecording", "eCableBRecordingDevice", "CableId::B", "CableEndpointRecording"],
+  ];
+  for (const [prefix, deviceType, cableId, role] of expected) {
+    assert.match(miniPairs, new RegExp(`\\b${prefix}\\b`));
+    assert.match(miniPairs, new RegExp(`\\b${deviceType}\\b`));
+    assert.match(miniPairs, new RegExp(cableId));
+    assert.match(miniPairs, new RegExp(`\\b${role}\\b`));
+    assert.match(miniPairs, new RegExp(`L"Topology${prefix}"`));
+    assert.match(miniPairs, new RegExp(`L"Wave${prefix}"`));
+  }
+  assert.match(miniPairs, /g_RenderEndpoints[\s\S]*CableAPlaybackMiniports[\s\S]*CableBPlaybackMiniports/);
+  assert.match(miniPairs, /g_CaptureEndpoints[\s\S]*CableARecordingMiniports[\s\S]*CableBRecordingMiniports/);
+  assert.match(miniPairs, /FILE_LONG_ALIGNMENT/);
+  assert.match(miniPairs, /g_MaxMiniports\s+\(\(g_cRenderEndpoints \+ g_cCaptureEndpoints\) \* 2\)/);
+});
+
+test("endpoint tables expose only 48 kHz 16-bit stereo WaveRT pins", async () => {
+  const waveTable = await readFile(
+    new URL("../driver/sysvad/cablewavetable.h", import.meta.url),
+    "utf8",
+  );
+  assert.match(waveTable, /WVAC_CHANNELS\s+2/);
+  assert.match(waveTable, /WVAC_BITS_PER_SAMPLE\s+16/);
+  assert.match(waveTable, /WVAC_SAMPLE_RATE\s+48000/);
+  assert.match(waveTable, /WVAC_BLOCK_ALIGN\s+4/);
+  assert.match(waveTable, /WVAC_AVERAGE_BYTES\s+192000/);
+  assert.match(waveTable, /STATIC_AUDIO_SIGNALPROCESSINGMODE_DEFAULT/);
+  assert.match(waveTable, /STATIC_AUDIO_SIGNALPROCESSINGMODE_RAW/);
+  assert.match(waveTable, /STATIC_AUDIO_SIGNALPROCESSINGMODE_COMMUNICATIONS/);
+  assert.doesNotMatch(waveTable, /OffloadRenderPin|RenderLoopbackPin|KeywordCapturePin/);
+});
+
+test("driver project is x64-only and builds the closed product source set", async () => {
+  const project = await readFile(
+    new URL("../driver/VirtualAudioCable.vcxproj", import.meta.url),
+    "utf8",
+  );
+  const solution = await readFile(
+    new URL("../driver/VirtualAudioCable.sln", import.meta.url),
+    "utf8",
+  );
+  const expectedSources = [
+    "sysvad\\adapter.cpp",
+    "sysvad\\basetopo.cpp",
+    "sysvad\\common.cpp",
+    "sysvad\\hw.cpp",
+    "sysvad\\kshelper.cpp",
+    "sysvad\\EndpointsCommon\\AudioModuleHelper.cpp",
+    "sysvad\\EndpointsCommon\\MiniportAudioEngineNode.cpp",
+    "sysvad\\EndpointsCommon\\MiniportStreamAudioEngineNode.cpp",
+    "sysvad\\EndpointsCommon\\mintopo.cpp",
+    "sysvad\\EndpointsCommon\\minwavert.cpp",
+    "sysvad\\EndpointsCommon\\minwavertstream.cpp",
+    "sysvad\\EndpointsCommon\\NewDelete.cpp",
+    "transport\\VirtualCableTransport.cpp",
+  ];
+  const compiled = [...project.matchAll(/<ClCompile Include="([^"]+\.cpp)"/g)].map(
+    (match) => match[1],
+  );
+  assert.deepEqual(compiled, expectedSources);
+  assert.match(project, /<LanguageStandard>stdcpp17<\/LanguageStandard>/);
+  assert.match(project, /portcls\.lib/);
+  assert.match(project, /stdunk\.lib/);
+  assert.match(project, /libcntpr\.lib/);
+  assert.doesNotMatch(
+    project,
+    /ARM64|<Platform>Win32<\/Platform>|third_party|savedata|tonegenerator/i,
+  );
+  assert.equal(
+    (solution.match(/Project\("\{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942\}"\)/g) ?? [])
+      .length,
+    2,
+  );
+  assert.doesNotMatch(solution, /BC8A1FFA-BEE3-4634-8014-F334798102B3/i);
+});
+
+test("INF publishes four endpoints and prevents them becoming defaults", async () => {
+  const inf = await readFile(
+    new URL("../driver/Package/VirtualAudioCable.inx", import.meta.url),
+    "utf8",
+  );
+  const topology = await readFile(
+    new URL("../driver/sysvad/cabletoptable.h", import.meta.url),
+    "utf8",
+  );
+  const endpoints = [
+    ["CableAPlayback", "Virtual Cable A Playback", "9A24C625-D5C9-4D10-83F4-E2DE3D551A92"],
+    ["CableARecording", "Virtual Cable A Recording", "1C29D82B-B067-43FF-ABFB-21F5F3C82EBC"],
+    ["CableBPlayback", "Virtual Cable B Playback", "7624F483-F403-4CD4-AE56-BEFA5A93DB62"],
+    ["CableBRecording", "Virtual Cable B Recording", "9086BBBA-6548-4F17-8330-C823FFF00A16"],
+  ];
+  for (const [prefix, name, guid] of endpoints) {
+    assert.match(inf, new RegExp(name));
+    assert.match(inf, new RegExp(`KSNAME_Wave${prefix}`));
+    assert.match(inf, new RegExp(`KSNAME_Topology${prefix}`));
+    assert.match(inf, new RegExp(guid, "i"));
+    assert.match(topology, new RegExp(guid, "i"));
+  }
+  assert.equal((inf.match(/^AddInterface\s*=/gmu) ?? []).length, 20);
+  assert.equal((inf.match(/%KSCATEGORY_RENDER%/g) ?? []).length, 2);
+  assert.equal((inf.match(/%KSCATEGORY_CAPTURE%/g) ?? []).length, 2);
+  assert.equal(
+    (
+      inf.match(
+        /PKEY_AudioDevice_NeverSetAsDefaultEndpoint%,0x00010001,0x00000307/g,
+      ) ?? []
+    ).length,
+    4,
+  );
+  assert.equal(
+    (inf.match(/PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%/g) ?? []).length,
+    4,
+  );
+  assert.match(
+    inf,
+    /PKEY_AudioDevice_NeverSetAsDefaultEndpoint\s*=\s*"\{F3E80BEF-1723-4FF2-BCC4-7F83DC5E46D4\},3"/i,
+  );
+  assert.match(inf, /HKR,,AssociatedFilters,,"wdmaud,swmidi,redbook"/);
+  assert.match(inf, /HKR,Drivers,SubClasses,,"wave,midi,mixer"/);
+  assert.doesNotMatch(inf, /(?:AssociatedFilters|SubClasses),0x00010000/i);
+  assert.match(inf, /NT\$ARCH\$\.10\.0\.\.\.22000/);
+  assert.doesNotMatch(
+    inf,
+    /PKEY_AudioDevice_Default|PKEY_AudioEndpoint_Default|FX\\|APO|Security\s*,|Meeting\s*Copilot|Zoom|ChatGPT/i,
+  );
+});
+
+test("both WaveRT allocation paths fail closed when DMA mapping fails", async () => {
+  const stream = await readFile(
+    new URL(
+      "../driver/sysvad/EndpointsCommon/minwavertstream.cpp",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  assert.equal((stream.match(/MapAllocatedPages\(pBufferMdl, MmCached\)/g) ?? []).length, 2);
+  assert.equal((stream.match(/FreePagesFromMdl\(pBufferMdl\)/g) ?? []).length, 2);
+  assert.equal((stream.match(/return STATUS_INSUFFICIENT_RESOURCES;/g) ?? []).length >= 2, true);
 });
 
 test("kernel transport is generic and contains no Meeting Copilot coupling", async () => {

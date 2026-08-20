@@ -1,0 +1,206 @@
+[Version]
+Signature   = "$Windows NT$"
+Class       = MEDIA
+Provider    = %ProviderName%
+ClassGuid   = {4d36e96c-e325-11ce-bfc1-08002be10318}
+DriverVer   = 08/20/2026,0.1.0.0
+CatalogFile = wvac.cat
+PnpLockDown = 1
+
+[SourceDisksNames]
+1 = %DiskName%,,,
+
+[SourceDisksFiles]
+wvac.sys = 1
+
+[Manufacturer]
+%ManufacturerName% = FukaminLab,NT$ARCH$.10.0...22000
+
+[FukaminLab.NT$ARCH$.10.0...22000]
+%DeviceDescription% = WVAC,Root\FukaminVirtualAudioCable
+
+[DestinationDirs]
+WVAC.CopyList = 13
+
+[WVAC.CopyList]
+wvac.sys
+
+[WVAC.NT]
+Include = ks.inf,wdmaudio.inf
+Needs = KS.Registration,WDMAUDIO.Registration
+CopyFiles = WVAC.CopyList
+AddReg = WVAC.AddReg
+
+[WVAC.AddReg]
+HKR,,AssociatedFilters,,"wdmaud,swmidi,redbook"
+HKR,,Driver,,wvac.sys
+HKR,Drivers,SubClasses,,"wave,midi,mixer"
+HKR,Drivers\wave\wdmaud.drv,Driver,,wdmaud.drv
+HKR,Drivers\midi\wdmaud.drv,Driver,,wdmaud.drv
+HKR,Drivers\mixer\wdmaud.drv,Driver,,wdmaud.drv
+HKR,Drivers\wave\wdmaud.drv,Description,,%DeviceDescription%
+HKR,Drivers\midi\wdmaud.drv,Description,,%MidiDescription%
+HKR,Drivers\mixer\wdmaud.drv,Description,,%DeviceDescription%
+HKR,%MediaCategories%\%CableAPlaybackNameGuid%,Name,,%CableAPlaybackName%
+HKR,%MediaCategories%\%CableARecordingNameGuid%,Name,,%CableARecordingName%
+HKR,%MediaCategories%\%CableBPlaybackNameGuid%,Name,,%CableBPlaybackName%
+HKR,%MediaCategories%\%CableBRecordingNameGuid%,Name,,%CableBRecordingName%
+
+[WVAC.NT.Interfaces]
+AddInterface = %KSCATEGORY_AUDIO%,%KSNAME_WaveCableAPlayback%,WVAC.I.WaveCableAPlayback
+AddInterface = %KSCATEGORY_RENDER%,%KSNAME_WaveCableAPlayback%,WVAC.I.WaveCableAPlayback
+AddInterface = %KSCATEGORY_REALTIME%,%KSNAME_WaveCableAPlayback%,WVAC.I.WaveCableAPlayback
+AddInterface = %KSCATEGORY_AUDIO%,%KSNAME_TopologyCableAPlayback%,WVAC.I.TopologyCableAPlayback
+AddInterface = %KSCATEGORY_TOPOLOGY%,%KSNAME_TopologyCableAPlayback%,WVAC.I.TopologyCableAPlayback
+AddInterface = %KSCATEGORY_AUDIO%,%KSNAME_WaveCableARecording%,WVAC.I.WaveCableARecording
+AddInterface = %KSCATEGORY_CAPTURE%,%KSNAME_WaveCableARecording%,WVAC.I.WaveCableARecording
+AddInterface = %KSCATEGORY_REALTIME%,%KSNAME_WaveCableARecording%,WVAC.I.WaveCableARecording
+AddInterface = %KSCATEGORY_AUDIO%,%KSNAME_TopologyCableARecording%,WVAC.I.TopologyCableARecording
+AddInterface = %KSCATEGORY_TOPOLOGY%,%KSNAME_TopologyCableARecording%,WVAC.I.TopologyCableARecording
+AddInterface = %KSCATEGORY_AUDIO%,%KSNAME_WaveCableBPlayback%,WVAC.I.WaveCableBPlayback
+AddInterface = %KSCATEGORY_RENDER%,%KSNAME_WaveCableBPlayback%,WVAC.I.WaveCableBPlayback
+AddInterface = %KSCATEGORY_REALTIME%,%KSNAME_WaveCableBPlayback%,WVAC.I.WaveCableBPlayback
+AddInterface = %KSCATEGORY_AUDIO%,%KSNAME_TopologyCableBPlayback%,WVAC.I.TopologyCableBPlayback
+AddInterface = %KSCATEGORY_TOPOLOGY%,%KSNAME_TopologyCableBPlayback%,WVAC.I.TopologyCableBPlayback
+AddInterface = %KSCATEGORY_AUDIO%,%KSNAME_WaveCableBRecording%,WVAC.I.WaveCableBRecording
+AddInterface = %KSCATEGORY_CAPTURE%,%KSNAME_WaveCableBRecording%,WVAC.I.WaveCableBRecording
+AddInterface = %KSCATEGORY_REALTIME%,%KSNAME_WaveCableBRecording%,WVAC.I.WaveCableBRecording
+AddInterface = %KSCATEGORY_AUDIO%,%KSNAME_TopologyCableBRecording%,WVAC.I.TopologyCableBRecording
+AddInterface = %KSCATEGORY_TOPOLOGY%,%KSNAME_TopologyCableBRecording%,WVAC.I.TopologyCableBRecording
+
+[WVAC.NT.Services]
+AddService = wvac,0x00000002,WVAC.Service
+
+[WVAC.Service]
+DisplayName = %ServiceDescription%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %13%\wvac.sys
+
+[WVAC.NT.HW]
+AddReg = WVAC.Hardware
+
+[WVAC.Hardware]
+HKR,,DeviceType,0x00010001,0x0000001D
+
+[WVAC.NT.Wdf]
+KmdfService = wvac,WVAC.Wdf
+
+[WVAC.Wdf]
+KmdfLibraryVersion = $KMDFVERSION$
+
+[WVAC.I.WaveCableAPlayback]
+AddReg = WVAC.I.WaveCableAPlayback.AddReg
+
+[WVAC.I.WaveCableAPlayback.AddReg]
+HKR,,CLSID,,%ProxyClsid%
+HKR,,FriendlyName,,%WaveCableAPlaybackFriendlyName%
+
+[WVAC.I.TopologyCableAPlayback]
+AddReg = WVAC.I.TopologyCableAPlayback.AddReg
+
+[WVAC.I.TopologyCableAPlayback.AddReg]
+HKR,,CLSID,,%ProxyClsid%
+HKR,,FriendlyName,,%TopologyCableAPlaybackFriendlyName%
+HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%
+HKR,EP\0,%PKEY_AudioDevice_NeverSetAsDefaultEndpoint%,0x00010001,0x00000307
+HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
+
+[WVAC.I.WaveCableARecording]
+AddReg = WVAC.I.WaveCableARecording.AddReg
+
+[WVAC.I.WaveCableARecording.AddReg]
+HKR,,CLSID,,%ProxyClsid%
+HKR,,FriendlyName,,%WaveCableARecordingFriendlyName%
+
+[WVAC.I.TopologyCableARecording]
+AddReg = WVAC.I.TopologyCableARecording.AddReg
+
+[WVAC.I.TopologyCableARecording.AddReg]
+HKR,,CLSID,,%ProxyClsid%
+HKR,,FriendlyName,,%TopologyCableARecordingFriendlyName%
+HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%
+HKR,EP\0,%PKEY_AudioDevice_NeverSetAsDefaultEndpoint%,0x00010001,0x00000307
+HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
+
+[WVAC.I.WaveCableBPlayback]
+AddReg = WVAC.I.WaveCableBPlayback.AddReg
+
+[WVAC.I.WaveCableBPlayback.AddReg]
+HKR,,CLSID,,%ProxyClsid%
+HKR,,FriendlyName,,%WaveCableBPlaybackFriendlyName%
+
+[WVAC.I.TopologyCableBPlayback]
+AddReg = WVAC.I.TopologyCableBPlayback.AddReg
+
+[WVAC.I.TopologyCableBPlayback.AddReg]
+HKR,,CLSID,,%ProxyClsid%
+HKR,,FriendlyName,,%TopologyCableBPlaybackFriendlyName%
+HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%
+HKR,EP\0,%PKEY_AudioDevice_NeverSetAsDefaultEndpoint%,0x00010001,0x00000307
+HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
+
+[WVAC.I.WaveCableBRecording]
+AddReg = WVAC.I.WaveCableBRecording.AddReg
+
+[WVAC.I.WaveCableBRecording.AddReg]
+HKR,,CLSID,,%ProxyClsid%
+HKR,,FriendlyName,,%WaveCableBRecordingFriendlyName%
+
+[WVAC.I.TopologyCableBRecording]
+AddReg = WVAC.I.TopologyCableBRecording.AddReg
+
+[WVAC.I.TopologyCableBRecording.AddReg]
+HKR,,CLSID,,%ProxyClsid%
+HKR,,FriendlyName,,%TopologyCableBRecordingFriendlyName%
+HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%
+HKR,EP\0,%PKEY_AudioDevice_NeverSetAsDefaultEndpoint%,0x00010001,0x00000307
+HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
+
+[Strings]
+ProviderName = "Fukamin Lab"
+ManufacturerName = "Fukamin Lab"
+DiskName = "Windows Virtual Audio Cable Driver Disk"
+DeviceDescription = "Windows Virtual Audio Cable"
+ServiceDescription = "Windows Virtual Audio Cable Driver"
+MidiDescription = "Windows Virtual Audio Cable MIDI"
+
+KSNAME_WaveCableAPlayback = "WaveCableAPlayback"
+KSNAME_TopologyCableAPlayback = "TopologyCableAPlayback"
+KSNAME_WaveCableARecording = "WaveCableARecording"
+KSNAME_TopologyCableARecording = "TopologyCableARecording"
+KSNAME_WaveCableBPlayback = "WaveCableBPlayback"
+KSNAME_TopologyCableBPlayback = "TopologyCableBPlayback"
+KSNAME_WaveCableBRecording = "WaveCableBRecording"
+KSNAME_TopologyCableBRecording = "TopologyCableBRecording"
+
+ProxyClsid = "{17CCA71B-ECD7-11D0-B908-00A0C9223196}"
+KSCATEGORY_AUDIO = "{6994AD04-93EF-11D0-A3CC-00A0C9223196}"
+KSCATEGORY_RENDER = "{65E8773E-8F56-11D0-A3B9-00A0C9223196}"
+KSCATEGORY_CAPTURE = "{65E8773D-8F56-11D0-A3B9-00A0C9223196}"
+KSCATEGORY_REALTIME = "{EB115FFC-10C8-4964-831D-6DCB02E6F23F}"
+KSCATEGORY_TOPOLOGY = "{DDA54A40-1E4C-11D1-A050-405705C10000}"
+KSNODETYPE_ANY = "{00000000-0000-0000-0000-000000000000}"
+PKEY_AudioEndpoint_Association = "{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},2"
+PKEY_AudioDevice_NeverSetAsDefaultEndpoint = "{F3E80BEF-1723-4FF2-BCC4-7F83DC5E46D4},3"
+PKEY_AudioEndpoint_Supports_EventDriven_Mode = "{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},7"
+MediaCategories = "MediaCategories"
+
+CableAPlaybackNameGuid = {9A24C625-D5C9-4D10-83F4-E2DE3D551A92}
+CableARecordingNameGuid = {1C29D82B-B067-43FF-ABFB-21F5F3C82EBC}
+CableBPlaybackNameGuid = {7624F483-F403-4CD4-AE56-BEFA5A93DB62}
+CableBRecordingNameGuid = {9086BBBA-6548-4F17-8330-C823FFF00A16}
+CableAPlaybackName = "Virtual Cable A Playback"
+CableARecordingName = "Virtual Cable A Recording"
+CableBPlaybackName = "Virtual Cable B Playback"
+CableBRecordingName = "Virtual Cable B Recording"
+
+WaveCableAPlaybackFriendlyName = "WVAC Wave Cable A Playback"
+TopologyCableAPlaybackFriendlyName = "WVAC Topology Cable A Playback"
+WaveCableARecordingFriendlyName = "WVAC Wave Cable A Recording"
+TopologyCableARecordingFriendlyName = "WVAC Topology Cable A Recording"
+WaveCableBPlaybackFriendlyName = "WVAC Wave Cable B Playback"
+TopologyCableBPlaybackFriendlyName = "WVAC Topology Cable B Playback"
+WaveCableBRecordingFriendlyName = "WVAC Wave Cable B Recording"
+TopologyCableBRecordingFriendlyName = "WVAC Topology Cable B Recording"

@@ -70,10 +70,28 @@ test("the retained MS-PL text matches the pinned upstream hash", async () => {
   assert.equal(digest, expected.licenseSha256);
 });
 
-test("Git preserves the pinned SysVAD blobs as LF bytes on every checkout", async () => {
+test("Git attributes preserve raw blobs and bound fork whitespace exceptions", async () => {
   const attributes = await readFile(new URL("../.gitattributes", import.meta.url), "utf8");
-  assert.equal(
-    attributes,
-    "LICENSE -text -whitespace\nthird_party/sysvad/** text eol=lf -whitespace\n",
-  );
+  const expectedAttributes = [
+    "LICENSE -text -whitespace",
+    "third_party/sysvad/** text eol=lf -whitespace",
+    "driver/sysvad/** text eol=lf",
+    "",
+    "# Preserve Microsoft formatting in the upstream-derived product fork so that",
+    "# its semantic delta remains reviewable. Product-owned cable tables are not",
+    "# covered by these whitespace exceptions.",
+    "driver/sysvad/EndpointsCommon/** -whitespace",
+    "driver/sysvad/ContosoKeywordDetector.h -whitespace",
+    "driver/sysvad/SysVadShared.h -whitespace",
+    "driver/sysvad/UnittestData.h -whitespace",
+    "driver/sysvad/adapter.cpp -whitespace",
+    "driver/sysvad/basetopo.* -whitespace",
+    "driver/sysvad/common.* -whitespace",
+    "driver/sysvad/hw.* -whitespace",
+    "driver/sysvad/ihvprivatepropertyset.h -whitespace",
+    "driver/sysvad/kshelper.* -whitespace",
+    "driver/sysvad/sysvad.h -whitespace",
+    "",
+  ].join("\n");
+  assert.equal(attributes, expectedAttributes);
 });

@@ -1,2 +1,18 @@
 LICENSE -text -whitespace
 third_party/sysvad/** text eol=lf -whitespace
+driver/sysvad/** text eol=lf
+
+# Preserve Microsoft formatting in the upstream-derived product fork so that
+# its semantic delta remains reviewable. Product-owned cable tables are not
+# covered by these whitespace exceptions.
+driver/sysvad/EndpointsCommon/** -whitespace
+driver/sysvad/ContosoKeywordDetector.h -whitespace
+driver/sysvad/SysVadShared.h -whitespace
+driver/sysvad/UnittestData.h -whitespace
+driver/sysvad/adapter.cpp -whitespace
+driver/sysvad/basetopo.* -whitespace
+driver/sysvad/common.* -whitespace
+driver/sysvad/hw.* -whitespace
+driver/sysvad/ihvprivatepropertyset.h -whitespace
+driver/sysvad/kshelper.* -whitespace
+driver/sysvad/sysvad.h -whitespace

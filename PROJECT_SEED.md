@@ -33,7 +33,7 @@ Windows 11 x64へ、互いに完全に独立した2本の仮想オーディオCa
 
 - V1対象はWindows 11 x64。ARM64と旧Windowsは完了条件に含めない。
 - x64検証端末は利用可能だが、WDK/EWDK toolchainは未導入である。
-- Microsoft Enterprise WDK 2026の利用規約への同意は、本人の明示確認前には代行しない。
+- Microsoft WDK 10.0.26100.6584または同版NuGetの利用規約への同意は、本人の明示確認前には代行しない。
 - driver install、test signing設定、HVCI設定変更、再起動は、source実装やbuildとは別の外部作用である。
 
 ## Decisions
@@ -49,8 +49,7 @@ Windows 11 x64へ、互いに完全に独立した2本の仮想オーディオCa
 
 ## Open Questions
 
-- 4 endpoint用のWaveRT automation table、INF/property、DRM fail-closed統合の最終形
-- WDK 28000 toolchainでWindows 11の対象build範囲をどこまで正式対応とするか
+- WDK 10.0.26100.6584でのx64 build結果とINF検証結果
 - test signingから配布用署名へ進む場合の主体、費用、公開範囲
 
 ## Research Needed

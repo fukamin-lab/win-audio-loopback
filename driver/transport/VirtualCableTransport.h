@@ -20,6 +20,14 @@ namespace wvac
         B = 1,
     };
 
+    enum class CableBlockReason : ULONG
+    {
+        NoRenderStream = 0x00000001,
+        ContentProtection = 0x00000002,
+        LoopbackProtection = 0x00000004,
+        AdapterUnavailable = 0x00000008,
+    };
+
     using CableStatistics = core::Statistics;
 
     class CableRing final
@@ -54,7 +62,9 @@ namespace wvac
         void Reset() noexcept;
 
         _IRQL_requires_max_(DISPATCH_LEVEL)
-        void SetCopyProtected(_In_ BOOLEAN copyProtected) noexcept;
+        void SetBlockReason(
+            _In_ CableBlockReason reason,
+            _In_ BOOLEAN blocked) noexcept;
 
         _IRQL_requires_max_(DISPATCH_LEVEL)
         CableStatistics GetStatistics() noexcept;
@@ -62,12 +72,15 @@ namespace wvac
     private:
         KSPIN_LOCK m_lock;
         BYTE* m_storage;
+        ULONG m_blockReasons;
         core::CableRingCore m_core;
     };
 
     class VirtualCableTransport final
     {
     public:
+        VirtualCableTransport() noexcept;
+
         _IRQL_requires_max_(PASSIVE_LEVEL)
         NTSTATUS Initialize() noexcept;
 
@@ -78,8 +91,12 @@ namespace wvac
         // The returned pointer is valid only while this transport remains initialized.
         CableRing* Get(_In_ CableId cableId) noexcept;
 
+        _IRQL_requires_max_(DISPATCH_LEVEL)
+        void SetAdapterAvailable(_In_ BOOLEAN available) noexcept;
+
     private:
         CableRing m_cableA;
         CableRing m_cableB;
+        BOOLEAN m_initialized;
     };
 }

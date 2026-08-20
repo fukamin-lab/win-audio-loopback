@@ -14,10 +14,11 @@ Playback endpointへ書かれた48 kHz / 16-bit / stereo PCMを、同じCableの
 ## 現在の状態
 
 - Project登録、license、exact upstream pin、27-file SysVAD allowlist import: 完了
-- kernel用Cable transport: source実装あり、WDK未導入のため未build
+- kernel用Cable transportとSysVAD製品fork: source実装あり、WDK未導入のため未build
 - 実行可能なtransport semantic reference tests: 実装済み
 - 同じportable C++ coreを使うnative test: Visual C++ x64でbuild・実行済み
-- SysVADの製品patch、INF、4 endpoint、x64 build: 未完了
+- 4 endpoint table、既定device化を禁止するINF、x64 build定義: source実装済み
+- WDK 10.0.26100.6584でのx64 build: 未確認
 - driver install、署名、HVCI、実音声: 未確認
 
 現時点の成果物はinstall可能なdriverではありません。mockやsourceだけを実音声成立の証拠にはしません。
@@ -32,7 +33,7 @@ Playback endpointへ書かれた48 kHz / 16-bit / stereo PCMを、同じCableの
 - copy protection: bufferを即時消去し、Playback書込みを拒否、Recordingは無音
 - lifecycle: active read/writeがない状態だけでinitialize/destroyする
 - DISPATCH_LEVELで呼ぶ場合、read/write元のbufferはnonpagedかつresidentでなければならない
-- miniport統合では、PnP stop/removeとstream callbackをrundownで排他してからtransportを破棄する
+- miniport統合では、streamがminiportとadapterを参照保持し、timer/DPC停止後に参照を解放する。PnP stop/removeでは先にtransportを利用不能化し、最後のadapter解放時に破棄する
 
 ## ローカル検証
 
@@ -44,11 +45,15 @@ npm test
 
 このtestはtransport契約、A/B分離、provenance境界に加え、`tests/native/cable_ring_core_test.cpp`をx64 native codeとしてbuild・実行します。native testはkernel wrapperと同じ`shared/CableRingCore.h`を使いますが、WDK buildや実音声の代替ではありません。
 
-Gitのwhitespace検査は製品sourceへ適用します。byte単位で固定するMS-PL本文とSysVAD raw blobだけは整形せず、`.gitattributes`の限定例外とSHA-256検査で保護します。
+Gitのwhitespace検査は新規の製品sourceへ適用します。byte単位で固定するMS-PL本文とSysVAD raw blob、および上流との差分を読みやすく保つSysVAD由来のproduct forkだけは、`.gitattributes`の固定pathで行末空白検査から除外します。新規Cable table、transport、INF、testは例外に含めません。raw snapshotはSHA-256検査でも保護します。
 
 ## Buildと実機検証のgate
 
-予定toolchainはMicrosoft WDK 28000系列です。Enterprise WDKの利用はlicense受諾を伴うため、本人の明示確認前にはdownload・利用しません。driver install、test signing、HVCI設定変更、再起動も別の明示確認後に実施します。
+対象toolchainは、Visual Studio 2022用としてMicrosoftが現在サポートしているWDK 10.0.26100.6584です。WDK NuGetまたはWDK/EWDKの取得はlicense受諾を伴うため、本人の明示確認前にはdownload・利用しません。driver install、test signing、HVCI設定変更、再起動も別の明示確認後に実施します。
+
+`third_party/sysvad`はbyte単位で固定した上流raw snapshotです。`driver/sysvad`はそこから派生した製品forkで、sampleのSaveData、tone generator、APO、sidebandを含めず、4 endpointとCable transportだけへ接続します。製品forkの変更履歴はGit commitで保持し、raw snapshotのhash正本とは混同しません。
+
+現在のVisual Studio 2022 Build Toolsでsolutionの読込みまでは確認しましたが、WDKをまだ導入していないため、buildは`MSB8020: WindowsKernelModeDriver10.0 ... ビルド ツールが見つかりません`で停止します。これは予定どおりの未導入gateであり、driver compile成功の証拠ではありません。
 
 ## License
 
