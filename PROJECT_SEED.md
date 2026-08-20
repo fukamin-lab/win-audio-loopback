@@ -43,12 +43,13 @@ Windows 11 x64へ、互いに完全に独立した2本の仮想オーディオCa
 - SysVAD subtree reference commit: `1fd430c78971c31b624b0773bbea825d8b480d55`
 - SysVAD subtree tree: `6fa502f5bfb3de1395a6c9ffe71e322fd9e28926`
 - WIL commit: `3c00e7f1d8cf9930bbb8e5be3ef0df65c84e8928`
+- SysVADは`third_party/sysvad-provenance.json`の27-file allowlistだけをraw Git blobとして保持する。WIL、APO、sideband、SaveData、tone generator、sample endpoint／package fileは取り込まない。
 - Meeting Copilotとは別Project・別repository・別licenseで保守する。
 - private evidence保存、公開診断UI、installer高度化は実音声PoCより先に行わない。
 
 ## Open Questions
 
-- SysVADから取り込む最小include closureと、4 endpoint用INF/property定義の最終形
+- 4 endpoint用のWaveRT automation table、INF/property、DRM fail-closed統合の最終形
 - WDK 28000 toolchainでWindows 11の対象build範囲をどこまで正式対応とするか
 - test signingから配布用署名へ進む場合の主体、費用、公開範囲
 

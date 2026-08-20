@@ -1,0 +1,2 @@
+LICENSE -text -whitespace
+third_party/sysvad/** text eol=lf -whitespace

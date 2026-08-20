@@ -1,0 +1,85 @@
+#pragma once
+
+#include <ntddk.h>
+#include "../../shared/CableRingCore.h"
+
+namespace wvac
+{
+    constexpr ULONG kSamplesPerSecond = 48000;
+    constexpr ULONG kBitsPerSample = 16;
+    constexpr ULONG kChannelCount = 2;
+    constexpr ULONG kFrameBytes = 4;
+    constexpr ULONG kCapacityMilliseconds = 250;
+    constexpr ULONG kCapacityBytes =
+        (kSamplesPerSecond * kFrameBytes * kCapacityMilliseconds) / 1000;
+    constexpr ULONG kPoolTag = 'cavW';
+
+    enum class CableId : ULONG
+    {
+        A = 0,
+        B = 1,
+    };
+
+    using CableStatistics = core::Statistics;
+
+    class CableRing final
+    {
+    public:
+        CableRing() noexcept;
+        ~CableRing();
+
+        CableRing(const CableRing&) = delete;
+        CableRing& operator=(const CableRing&) = delete;
+
+        _IRQL_requires_max_(PASSIVE_LEVEL)
+        NTSTATUS Initialize(_In_ ULONG frameBytes, _In_ ULONG capacityBytes) noexcept;
+
+        // The owner must stop all active streams before Destroy.
+        _IRQL_requires_max_(DISPATCH_LEVEL)
+        void Destroy() noexcept;
+
+        // At DISPATCH_LEVEL, source must be nonpaged and resident.
+        _IRQL_requires_max_(DISPATCH_LEVEL)
+        NTSTATUS Write(
+            _In_reads_bytes_(byteCount) const BYTE* source,
+            _In_ ULONG byteCount) noexcept;
+
+        // At DISPATCH_LEVEL, destination must be nonpaged and resident.
+        _IRQL_requires_max_(DISPATCH_LEVEL)
+        NTSTATUS Read(
+            _Out_writes_bytes_(byteCount) BYTE* destination,
+            _In_ ULONG byteCount) noexcept;
+
+        _IRQL_requires_max_(DISPATCH_LEVEL)
+        void Reset() noexcept;
+
+        _IRQL_requires_max_(DISPATCH_LEVEL)
+        void SetCopyProtected(_In_ BOOLEAN copyProtected) noexcept;
+
+        _IRQL_requires_max_(DISPATCH_LEVEL)
+        CableStatistics GetStatistics() noexcept;
+
+    private:
+        KSPIN_LOCK m_lock;
+        BYTE* m_storage;
+        core::CableRingCore m_core;
+    };
+
+    class VirtualCableTransport final
+    {
+    public:
+        _IRQL_requires_max_(PASSIVE_LEVEL)
+        NTSTATUS Initialize() noexcept;
+
+        // The owner must complete stream rundown before Destroy.
+        _IRQL_requires_max_(DISPATCH_LEVEL)
+        void Destroy() noexcept;
+
+        // The returned pointer is valid only while this transport remains initialized.
+        CableRing* Get(_In_ CableId cableId) noexcept;
+
+    private:
+        CableRing m_cableA;
+        CableRing m_cableB;
+    };
+}

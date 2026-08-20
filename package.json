@@ -1,0 +1,16 @@
+{
+  "name": "windows-virtual-audio-cable",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Generic dual virtual audio cable for Windows 11 x64",
+  "license": "MS-PL",
+  "type": "module",
+  "engines": {
+    "node": "22.x || 24.x"
+  },
+  "scripts": {
+    "test": "npm run test:core && npm run test:native",
+    "test:core": "node --test tests/*.test.mjs",
+    "test:native": "powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/run-native-test.ps1"
+  }
+}

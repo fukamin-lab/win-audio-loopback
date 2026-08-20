@@ -1,0 +1,32 @@
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$vswhere = 'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe'
+if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
+    throw 'Visual Studio Build Tools discovery is unavailable.'
+}
+
+$installationPath = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($installationPath)) {
+    throw 'Visual C++ x64 Build Tools are unavailable.'
+}
+
+$vcvars = Join-Path $installationPath.Trim() 'VC\Auxiliary\Build\vcvars64.bat'
+if (-not (Test-Path -LiteralPath $vcvars -PathType Leaf)) {
+    throw 'The Visual C++ x64 environment initializer is unavailable.'
+}
+
+$projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$outputDirectory = Join-Path $projectRoot 'out\native'
+$sourcePath = Join-Path $projectRoot 'tests\native\cable_ring_core_test.cpp'
+$outputPath = Join-Path $outputDirectory 'cable_ring_core_test.exe'
+$objectPath = Join-Path $outputDirectory 'cable_ring_core_test.obj'
+New-Item -ItemType Directory -Force -Path $outputDirectory | Out-Null
+
+$commandLine = 'call "{0}" >nul && cl.exe /nologo /std:c++17 /EHsc /W4 /WX "{1}" /Fo:"{3}" /Fe:"{2}" && "{2}"' -f $vcvars, $sourcePath, $outputPath, $objectPath
+& $env:ComSpec /d /s /c $commandLine
+if ($LASTEXITCODE -ne 0) {
+    throw 'The portable native cable test failed.'
+}
+
+Write-Output 'Portable native cable test passed.'
