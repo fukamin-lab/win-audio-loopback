@@ -49,6 +49,10 @@ test('live harness has exact endpoint and format contracts', () => {
 
 test('live harness is fail-closed around defaults and private data', () => {
   assert.match(source, /DefaultEndpointSnapshot\.Take/);
+  assert.match(source, /defaults-digest/);
+  assert.match(source, /HMACSHA256/);
+  assert.match(source, /WVAC_DEFAULT_DIGEST_KEY/);
+  assert.match(source, /CryptographicOperations\.ZeroMemory\(key\)/);
   assert.match(source, /defaults_unchanged/);
   assert.match(source, /DefaultEndpointChanged,\s*"defaults_changed"/);
   assert.doesNotMatch(source, /WasapiLoopbackCapture/);

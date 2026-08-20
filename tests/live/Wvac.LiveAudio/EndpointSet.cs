@@ -1,4 +1,7 @@
+using System.Buffers.Binary;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
@@ -178,6 +181,48 @@ internal sealed class DefaultEndpointSnapshot : IDisposable
     {
         return _ids.All(pair => StringComparer.Ordinal.Equals(
             pair.Value, TryGetDefaultId(_enumerator, pair.Key.Flow, pair.Key.Role)));
+    }
+
+    public string CreateDigest(ReadOnlySpan<byte> key)
+    {
+        var keyCopy = key.ToArray();
+        try
+        {
+            using var hmac = new HMACSHA256(keyCopy);
+            foreach (var pair in _ids.OrderBy(pair => (int)pair.Key.Flow).ThenBy(pair => (int)pair.Key.Role))
+            {
+                var valueBytes = pair.Value is null ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(pair.Value);
+                var header = new byte[7];
+                header[0] = checked((byte)(int)pair.Key.Flow);
+                header[1] = checked((byte)(int)pair.Key.Role);
+                header[2] = pair.Value is null ? (byte)0 : (byte)1;
+                BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(3), valueBytes.Length);
+
+                hmac.TransformBlock(header, 0, header.Length, null, 0);
+                if (valueBytes.Length > 0)
+                {
+                    hmac.TransformBlock(valueBytes, 0, valueBytes.Length, null, 0);
+                }
+
+                CryptographicOperations.ZeroMemory(header);
+                CryptographicOperations.ZeroMemory(valueBytes);
+            }
+
+            hmac.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+            var hash = hmac.Hash!;
+            try
+            {
+                return Convert.ToHexString(hash);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(hash);
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(keyCopy);
+        }
     }
 
     private static string? TryGetDefaultId(MMDeviceEnumerator enumerator, DataFlow flow, Role role)

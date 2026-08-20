@@ -19,6 +19,7 @@ internal static class Program
             {
                 "selftest" when args.Length == 1 => RunSelfTest(),
                 "probe" when args.Length == 1 => RunProbe(),
+                "defaults-digest" when args.Length == 1 => RunDefaultsDigest(),
                 "verify" => await RunVerifyAsync(args[1..]).ConfigureAwait(false),
                 _ => Emit(ExitCode.InvalidArguments, "invalid_arguments", false)
             };
@@ -65,6 +66,41 @@ internal static class Program
                 volume_ready = endpoints.VolumeReady,
                 duplicate_free = endpoints.DuplicateFree
             });
+    }
+
+    private static int RunDefaultsDigest()
+    {
+        var keyText = Environment.GetEnvironmentVariable("WVAC_DEFAULT_DIGEST_KEY");
+        if (keyText is null || keyText.Length != 64)
+        {
+            return Emit(ExitCode.InvalidArguments, "invalid_arguments", false);
+        }
+
+        byte[] key;
+        try
+        {
+            key = Convert.FromHexString(keyText);
+        }
+        catch (FormatException)
+        {
+            return Emit(ExitCode.InvalidArguments, "invalid_arguments", false);
+        }
+
+        try
+        {
+            using var defaults = DefaultEndpointSnapshot.Take();
+            var digest = defaults.CreateDigest(key);
+            var unchanged = defaults.IsUnchanged();
+            return Emit(
+                unchanged ? ExitCode.Success : ExitCode.DefaultEndpointChanged,
+                unchanged ? "defaults_digest" : "defaults_changed",
+                unchanged,
+                new { digest });
+        }
+        finally
+        {
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(key);
+        }
     }
 
     private static async Task<int> RunVerifyAsync(string[] args)
