@@ -20,10 +20,11 @@ Playback endpointへ書かれた48 kHz / 16-bit / stereo PCMを、同じCableの
 - 4 endpoint table、既定device化を禁止するINF、x64 build定義: source実装済み
 - WDK 10.0.26100.6584での診断用x64 build: Debug／Releaseともwarning 0
 - Spectre対策を有効にしたx64 build: Debug／Releaseともwarning 0で確認済み
-- x64実音声ハーネス: locked restore、warning 0 build、自己試験、未導入時のfail-closedまで確認済み
-- driver install、署名、HVCI、実音声: 未確認
+- x64実音声ハーネス: locked restore、warning 0 build、自己試験、未導入時のfail-closed、状態別visibility診断まで確認済み
+- test signing／driver load: HVCI有効のx64実機でPnP install・start成功を確認済み
+- 4 endpointの使用可能化、Cable A/B実音声、自己ループなし: 未確認
 
-現時点の成果物は未署名で、install・実機loadを行っていません。Spectre有効buildの成功はsource／package gateの証拠であり、実音声成立の証拠ではありません。
+Git管理する正規build成果物は未署名のままです。本人承認下で隔離したrun copyだけをtest signingしてx64実機へ一時導入し、HVCIを有効に保ったままdriver startまでは確認しました。4 endpointのActive列挙と実音声はまだ成立しておらず、driver load成功だけを実音声成立とは扱いません。
 
 ## Transport規約
 
@@ -59,7 +60,7 @@ Gitのwhitespace検査は新規の製品sourceへ適用します。byte単位で
 
 2026-08-20にWindows 11 x64検証端末へ公式Visual Studio Build Tools 17.14.39、WDK Build Tools component、MSVC 14.44.35207 x64/x86 Spectre-mitigated librariesを導入しました。commit `d79c12d`を、署名検証済みのWDK／SDK NuGet 10.0.26100.6584だけで復元し、`Driver_SpectreMitigation=false`を指定せず、MSBuild警告をエラー扱いにしてDebug／Releaseを再buildしました。評価値は`Driver_SpectreMitigation=Spectre`、compile commandは`/Qspectre`で、両構成ともwarning 0です。
 
-生成した`.sys`はAMD64、INFは`InfVerif /u`と`InfVerif /w`、packageは`Inf2Cat /os:10_25H2_X64 /uselocaltime`をerrors 0／warnings 0で通過しました。`.sys`と`.cat`はどちらも未署名で、x64端末にWDK test certificateは生成されていません。次のgateは、別の明示確認後に行うtest signing／driver installと、4 endpoint列挙・実音声です。
+生成した`.sys`はAMD64、INFは`InfVerif /u`と`InfVerif /w`、packageは`Inf2Cat /os:10_25H2_X64 /uselocaltime`をerrors 0／warnings 0で通過しました。正規packageの`.sys`と`.cat`は未署名です。本人承認下の一時試験ではrun-owned copyとrun固有証明書だけを使い、Secure Bootを試験中だけ無効化、TESTSIGNINGを一時有効化し、HVCIを有効のまま維持してPnP install／driver startまで成功しました。次のgateは、endpointがmissing・別表示名・Disabled／Unpluggedのどれかを状態別に確定し、4 endpoint列挙と実音声へ進むことです。
 
 ### 実機PoC直前のread-only確認
 
@@ -82,11 +83,11 @@ dotnet run --project tests/live/Wvac.LiveAudio/Wvac.LiveAudio.csproj -c Release 
 dotnet run --project tests/live/Wvac.LiveAudio/Wvac.LiveAudio.csproj -c Release --no-build -- verify --mode exclusive --case all --seconds 300
 ```
 
-`selftest`はdeviceを開かず、決定的PCM、alignment、exact hash、相関、gain、SNR、drop／insert、反対信号の回帰係数を検査します。`probe`と`verify`は4つのfriendly nameとflowをexact照合し、48 kHz／16-bit／stereoのshared／exclusive対応、mute解除、volume 99%以上をread-only確認します。不一致時は設定を変更せず停止します。
+`selftest`はdeviceを開かず、決定的PCM、alignment、exact hash、相関、gain、SNR、drop／insert、反対信号の回帰係数を検査します。`probe`と`verify`は4つのfriendly nameとflowをexact照合し、48 kHz／16-bit／stereoのshared／exclusive対応、mute解除、volume 99%以上をread-only確認します。不一致時は設定を変更せず停止します。`probe`は併せて全stateを読み、固定済みdevice description／interface nameの完全一致、friendly nameの完全一致だけ、friendly name内の合成一致だけ、のどれで候補になったかを役割別に分離し、Active／Disabled／NotPresent／Unplugged件数だけを返します。実名、endpoint ID、pathは出力しません。
 
 `verify`はCaptureを先に開始し、Playback signalの前後に無音区間を置きます。exclusive modeはaligned PCMの完全一致、shared modeは相関・gain・SNRに加え、10秒windowごとの相関／SNRとlag変動2 frame以内を判定します。payload前後の両Cableが無音へ戻ること、片方向時は反対Cableが無音であること、同時時は反対信号の混入係数が閾値内であることも必須です。ハーネスが保持する音声配列とMemoryStreamは終了時に消去し、endpoint ID、PCM、例外本文、pathを出力・保存しません。loopback capture、既定endpoint setter、音声file、network APIは使いません。
 
-開始前、各case後、終了時にRender／Capture × Console／Multimedia／Communicationsの既定endpointをメモリ上で比較します。変化を検出した場合は他の結果より優先してexit 7です。現在のx64端末はdriver未導入なので、`probe`と`verify`が既定endpointを変えずexit 4で停止するところまで確認済みです。実endpointでの成功はtest signing／install後の未確認gateです。
+開始前、各case後、終了時にRender／Capture × Console／Multimedia／Communicationsの既定endpointをメモリ上で比較します。変化を検出した場合は他の結果より優先してexit 7です。driver未導入時は`probe`と`verify`が既定endpointを変えずexit 4で停止します。最初のtest-signed導入ではPnP install／start後も現行のActiveかつ完全一致名の契約を満たさず、実音声へ進む前にrollbackしました。状態別visibility診断で原因を確定するところが現在の実機gateです。
 
 ## License
 

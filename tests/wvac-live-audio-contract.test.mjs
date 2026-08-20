@@ -33,6 +33,20 @@ test('live harness pins net10 x64 and direct NAudio packages', () => {
 test('live harness has exact endpoint and format contracts', () => {
   for (const name of ['Virtual Cable A Playback', 'Virtual Cable A Recording', 'Virtual Cable B Playback', 'Virtual Cable B Recording']) assert.match(source, new RegExp(name));
   assert.match(source, /DeviceState\.Active/);
+  assert.match(source, /DeviceState\.All/);
+  assert.match(source, /PKEY_Device_DeviceDesc/);
+  assert.match(source, /EndpointVisibilitySummary/);
+  assert.match(source, /EndpointRoleVisibility/);
+  assert.match(source, /classification = Classify\(\)/);
+  assert.match(source, /ExactFriendlyNameOnlyCount/);
+  assert.match(source, /CompositeFriendlyNameOnlyCount/);
+  assert.match(source, /friendlyNameExact = StringComparer\.Ordinal\.Equals/);
+  assert.match(source, /friendlyNameComposite = !friendlyNameExact && friendlyName\?\.Contains/);
+  assert.match(source, /"exact_friendly_name"/);
+  assert.match(source, /"composite_friendly_name"/);
+  for (const role of ['cable_a_playback', 'cable_a_recording', 'cable_b_playback', 'cable_b_recording']) assert.match(source, new RegExp(`${role} = Roles`));
+  assert.match(source, /WVAC Topology Cable A Playback/);
+  assert.match(source, /visibility = visibility\.PublicDetails/);
   assert.match(source, /\(string Name, DataFlow Flow\)/);
   assert.match(source, /DataFlow\.Render/);
   assert.match(source, /DataFlow\.Capture/);

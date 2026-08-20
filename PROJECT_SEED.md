@@ -53,7 +53,7 @@ Windows 11 x64へ、互いに完全に独立した2本の仮想オーディオCa
 
 ## Open Questions
 
-- x64実機でのtest signing、driver load、HVCI、4 endpoint列挙、実音声結果
+- x64実機での4 endpoint状態・表示名、実音声結果
 - test signingから配布用署名へ進む場合の主体、費用、公開範囲
 
 ## Research Needed
@@ -64,7 +64,7 @@ Windows 11 x64へ、互いに完全に独立した2本の仮想オーディオCa
 
 ## Suggested Next Mode
 
-HOUGAで、provenance固定→user-mode transport/isolation test→driver source/buildまで完了した。次は別の明示承認後にx64 test signing／driver installを行い、4 endpoint列挙とCable A/Bの実音声PoCへ進む。実音声成立前に証拠保存やUI高度化へ戻らない。
+HOUGAで、provenance固定→user-mode transport/isolation test→driver source/buildに加え、本人承認下でHVCI有効のx64実機におけるtest signing／PnP install／driver startまで確認した。次はendpointがmissing・別表示名・Disabled／Unpluggedのどれかを状態別に確定し、4 endpoint列挙とCable A/Bの実音声PoCへ進む。実音声成立前に証拠保存やUI高度化へ戻らない。
 
 ## 完了条件
 
@@ -111,8 +111,8 @@ HOUGAで、provenance固定→user-mode transport/isolation test→driver source
 
 - 自動検査: provenance/hash、license境界、format/ring buffer、A/B isolation、overflow/underrun/reset、source boundary、build、静的解析
 - UI・実機確認: x64 endpoint列挙、録音/再生、双方向連続伝送、HVCI、既定device不変、uninstall復元
-- 現在のbuild証拠: commit `d79c12d`をWindows 11 x64上でWDK／SDK NuGet 10.0.26100.6584、Visual Studio Build Tools 17.14.39、MSVC 14.44.35207を使ってbuildした。Spectre対策有効・warning 0のDebug／Release、AMD64、INF検証、catalog生成、未署名を確認済み。driver loadと実音声は未確認として扱う。
-- 現在の実音声ハーネス証拠: Windows 11 x64／.NET SDK 10.0.400でlocked restore、warning 0 build、pure `selftest`成功を確認した。driver未導入状態の`probe`／`verify`は4 endpointを見つけず、既定audioを変えずexit 4で停止した。実endpoint、shared／exclusive伝送、5分連続は未確認として扱う。
+- 現在のbuild証拠: commit `d79c12d`をWindows 11 x64上でWDK／SDK NuGet 10.0.26100.6584、Visual Studio Build Tools 17.14.39、MSVC 14.44.35207を使ってbuildした。Spectre対策有効・warning 0のDebug／Release、AMD64、INF検証、catalog生成、未署名を確認済み。このbuild成功だけをdriver loadや実音声の証拠とは扱わない。
+- 現在の実音声ハーネス証拠: Windows 11 x64／.NET SDK 10.0.400でlocked restore、warning 0 build、pure `selftest`成功を確認した。driver未導入状態では`probe`／`verify`が既定audioを変えずexit 4で停止する。test-signed driverはHVCI有効のままPnP install／startまで成功したが、現行のActiveかつ完全一致名のendpoint契約を満たさず実音声前にrollbackした。全stateの固定候補件数を返すvisibility診断を追加し、endpoint ID・実名・pathを出さずにmissing／別表示名／Disabled／Unpluggedを次回判別する。実endpoint、shared／exclusive伝送、5分連続は未確認として扱う。
 
 ## Gitと納品
 

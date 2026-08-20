@@ -15,6 +15,134 @@ internal enum EndpointRole
     CableBRecording
 }
 
+internal sealed record EndpointRoleMatch(
+    EndpointRole Role,
+    bool DeviceDescriptionExact,
+    bool InterfaceFriendlyNameExact,
+    bool FriendlyNameExact,
+    bool FriendlyNameComposite);
+
+internal sealed class EndpointRoleVisibility
+{
+    public int CandidateCount { get; private set; }
+    public int ExactIdentityCount { get; private set; }
+    public int ExactFriendlyNameOnlyCount { get; private set; }
+    public int CompositeFriendlyNameOnlyCount { get; private set; }
+    public int ActiveCount { get; private set; }
+    public int DisabledCount { get; private set; }
+    public int NotPresentCount { get; private set; }
+    public int UnpluggedCount { get; private set; }
+    public int FlowMatchCount { get; private set; }
+
+    public object PublicDetails => new
+    {
+        candidate_count = CandidateCount,
+        classification = Classify(),
+        exact_identity_count = ExactIdentityCount,
+        exact_friendly_name_only_count = ExactFriendlyNameOnlyCount,
+        composite_friendly_name_only_count = CompositeFriendlyNameOnlyCount,
+        active_count = ActiveCount,
+        disabled_count = DisabledCount,
+        not_present_count = NotPresentCount,
+        unplugged_count = UnpluggedCount,
+        flow_match_count = FlowMatchCount
+    };
+
+    public void Observe(DeviceState state, bool flowMatches, EndpointRoleMatch match)
+    {
+        CandidateCount++;
+        if (match.DeviceDescriptionExact || match.InterfaceFriendlyNameExact)
+        {
+            ExactIdentityCount++;
+        }
+        else if (match.FriendlyNameExact)
+        {
+            ExactFriendlyNameOnlyCount++;
+        }
+        else
+        {
+            CompositeFriendlyNameOnlyCount++;
+        }
+        if (flowMatches)
+        {
+            FlowMatchCount++;
+        }
+
+        switch (state)
+        {
+            case DeviceState.Active:
+                ActiveCount++;
+                break;
+            case DeviceState.Disabled:
+                DisabledCount++;
+                break;
+            case DeviceState.NotPresent:
+                NotPresentCount++;
+                break;
+            case DeviceState.Unplugged:
+                UnpluggedCount++;
+                break;
+        }
+    }
+
+    private string Classify()
+    {
+        var kinds = (ExactIdentityCount > 0 ? 1 : 0)
+            + (ExactFriendlyNameOnlyCount > 0 ? 1 : 0)
+            + (CompositeFriendlyNameOnlyCount > 0 ? 1 : 0);
+        if (kinds == 0)
+        {
+            return "none";
+        }
+        if (kinds > 1)
+        {
+            return "mixed";
+        }
+        if (ExactIdentityCount > 0)
+        {
+            return "exact_identity";
+        }
+        return ExactFriendlyNameOnlyCount > 0
+            ? "exact_friendly_name"
+            : "composite_friendly_name";
+    }
+}
+
+internal sealed record EndpointVisibilitySummary(
+    int CandidateCount,
+    int ActiveCount,
+    int DisabledCount,
+    int NotPresentCount,
+    int UnpluggedCount,
+    int ExactDeviceDescriptionCount,
+    int ExactInterfaceFriendlyNameCount,
+    int ExactFriendlyNameCount,
+    int CompositeFriendlyNameCount,
+    int FlowMatchCount,
+    IReadOnlyDictionary<EndpointRole, EndpointRoleVisibility> Roles)
+{
+    public object PublicDetails => new
+    {
+        candidate_count = CandidateCount,
+        active_count = ActiveCount,
+        disabled_count = DisabledCount,
+        not_present_count = NotPresentCount,
+        unplugged_count = UnpluggedCount,
+        exact_device_description_count = ExactDeviceDescriptionCount,
+        exact_interface_friendly_name_count = ExactInterfaceFriendlyNameCount,
+        exact_friendly_name_count = ExactFriendlyNameCount,
+        composite_friendly_name_count = CompositeFriendlyNameCount,
+        flow_match_count = FlowMatchCount,
+        roles = new
+        {
+            cable_a_playback = Roles[EndpointRole.CableAPlayback].PublicDetails,
+            cable_a_recording = Roles[EndpointRole.CableARecording].PublicDetails,
+            cable_b_playback = Roles[EndpointRole.CableBPlayback].PublicDetails,
+            cable_b_recording = Roles[EndpointRole.CableBRecording].PublicDetails
+        }
+    };
+}
+
 internal sealed class EndpointSet : IDisposable
 {
     public const int SampleRate = 48_000;
@@ -31,6 +159,15 @@ internal sealed class EndpointSet : IDisposable
             [EndpointRole.CableARecording] = ("Virtual Cable A Recording", DataFlow.Capture),
             [EndpointRole.CableBPlayback] = ("Virtual Cable B Playback", DataFlow.Render),
             [EndpointRole.CableBRecording] = ("Virtual Cable B Recording", DataFlow.Capture)
+        };
+
+    private static readonly IReadOnlyDictionary<EndpointRole, string> InterfaceFriendlyNames =
+        new Dictionary<EndpointRole, string>
+        {
+            [EndpointRole.CableAPlayback] = "WVAC Topology Cable A Playback",
+            [EndpointRole.CableARecording] = "WVAC Topology Cable A Recording",
+            [EndpointRole.CableBPlayback] = "WVAC Topology Cable B Playback",
+            [EndpointRole.CableBRecording] = "WVAC Topology Cable B Recording"
         };
 
     private readonly Dictionary<EndpointRole, MMDevice> _devices;
@@ -111,6 +248,153 @@ internal sealed class EndpointSet : IDisposable
         var formatSupported = selected.Count == Contract.Count && selected.Values.All(SupportsContractFormat);
         var volumeReady = selected.Count == Contract.Count && selected.Values.All(IsVolumeReady);
         return new EndpointSet(selected, exactNames, exactFlows, formatSupported, volumeReady, duplicateFree);
+    }
+
+    public static EndpointVisibilitySummary InspectVisibility()
+    {
+        using var enumerator = new MMDeviceEnumerator();
+        var roleVisibility = Contract.Keys.ToDictionary(
+            role => role,
+            _ => new EndpointRoleVisibility());
+        var candidateCount = 0;
+        var activeCount = 0;
+        var disabledCount = 0;
+        var notPresentCount = 0;
+        var unpluggedCount = 0;
+        var exactDeviceDescriptionCount = 0;
+        var exactInterfaceFriendlyNameCount = 0;
+        var exactFriendlyNameCount = 0;
+        var compositeFriendlyNameCount = 0;
+        var flowMatchCount = 0;
+
+        foreach (var flow in new[] { DataFlow.Render, DataFlow.Capture })
+        {
+            foreach (var device in enumerator.EnumerateAudioEndPoints(flow, DeviceState.All))
+            {
+                try
+                {
+                    var friendlyName = TryRead(() => device.FriendlyName);
+                    var interfaceFriendlyName = TryRead(() => device.DeviceFriendlyName);
+                    var deviceDescription = TryReadDeviceDescription(device);
+                    var match = MatchRole(friendlyName, interfaceFriendlyName, deviceDescription);
+                    if (match is not { } matched)
+                    {
+                        continue;
+                    }
+
+                    candidateCount++;
+                    var matchedRole = matched.Role;
+                    var expected = Contract[matchedRole];
+                    var flowMatches = flow == expected.Flow;
+                    if (flowMatches)
+                    {
+                        flowMatchCount++;
+                    }
+                    if (matched.DeviceDescriptionExact)
+                    {
+                        exactDeviceDescriptionCount++;
+                    }
+                    if (matched.InterfaceFriendlyNameExact)
+                    {
+                        exactInterfaceFriendlyNameCount++;
+                    }
+                    if (matched.FriendlyNameExact)
+                    {
+                        exactFriendlyNameCount++;
+                    }
+                    if (matched.FriendlyNameComposite)
+                    {
+                        compositeFriendlyNameCount++;
+                    }
+                    var state = device.State;
+                    roleVisibility[matchedRole].Observe(
+                        state,
+                        flowMatches,
+                        matched);
+                    activeCount += state == DeviceState.Active ? 1 : 0;
+                    disabledCount += state == DeviceState.Disabled ? 1 : 0;
+                    notPresentCount += state == DeviceState.NotPresent ? 1 : 0;
+                    unpluggedCount += state == DeviceState.Unplugged ? 1 : 0;
+                }
+                finally
+                {
+                    device.Dispose();
+                }
+            }
+        }
+
+        return new EndpointVisibilitySummary(
+            candidateCount,
+            activeCount,
+            disabledCount,
+            notPresentCount,
+            unpluggedCount,
+            exactDeviceDescriptionCount,
+            exactInterfaceFriendlyNameCount,
+            exactFriendlyNameCount,
+            compositeFriendlyNameCount,
+            flowMatchCount,
+            roleVisibility);
+    }
+
+    private static EndpointRoleMatch? MatchRole(
+        string? friendlyName,
+        string? interfaceFriendlyName,
+        string? deviceDescription)
+    {
+        foreach (var pair in Contract)
+        {
+            var deviceDescriptionExact = StringComparer.Ordinal.Equals(
+                deviceDescription,
+                pair.Value.Name);
+            var interfaceFriendlyNameExact = StringComparer.Ordinal.Equals(
+                interfaceFriendlyName,
+                InterfaceFriendlyNames[pair.Key]);
+            var friendlyNameExact = StringComparer.Ordinal.Equals(
+                friendlyName,
+                pair.Value.Name);
+            var friendlyNameComposite = !friendlyNameExact && friendlyName?.Contains(
+                pair.Value.Name,
+                StringComparison.Ordinal) == true;
+            if (deviceDescriptionExact || interfaceFriendlyNameExact || friendlyNameExact || friendlyNameComposite)
+            {
+                return new EndpointRoleMatch(
+                    pair.Key,
+                    deviceDescriptionExact,
+                    interfaceFriendlyNameExact,
+                    friendlyNameExact,
+                    friendlyNameComposite);
+            }
+        }
+        return null;
+    }
+
+    private static string? TryRead(Func<string> operation)
+    {
+        try
+        {
+            return operation();
+        }
+        catch (COMException)
+        {
+            return null;
+        }
+    }
+
+    private static string? TryReadDeviceDescription(MMDevice device)
+    {
+        try
+        {
+            return device.Properties.TryGetValue<string>(
+                PropertyKeys.PKEY_Device_DeviceDesc,
+                out var value)
+                ? value
+                : null;
+        }
+        catch (COMException)
+        {
+            return null;
+        }
     }
 
     private static bool SupportsContractFormat(MMDevice device)

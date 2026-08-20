@@ -45,12 +45,17 @@ internal static class Program
     {
         using var defaults = DefaultEndpointSnapshot.Take();
         using var endpoints = EndpointSet.FindAndValidate();
+        var visibility = EndpointSet.InspectVisibility();
         var unchanged = defaults.IsUnchanged();
 
         if (!unchanged)
         {
             return Emit(ExitCode.DefaultEndpointChanged, "defaults_changed", false,
-                new { endpoint_contract = endpoints.IsComplete });
+                new
+                {
+                    endpoint_contract = endpoints.IsComplete,
+                    visibility = visibility.PublicDetails
+                });
         }
 
         return Emit(
@@ -64,7 +69,8 @@ internal static class Program
                 exact_flows = endpoints.ExactFlows,
                 format_supported = endpoints.FormatSupported,
                 volume_ready = endpoints.VolumeReady,
-                duplicate_free = endpoints.DuplicateFree
+                duplicate_free = endpoints.DuplicateFree,
+                visibility = visibility.PublicDetails
             });
     }
 
