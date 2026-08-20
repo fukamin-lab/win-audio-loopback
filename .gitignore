@@ -8,3 +8,5 @@ packages/
 *.pfx
 *.p12
 *.cer
+tests/live/**/bin/
+tests/live/**/obj/

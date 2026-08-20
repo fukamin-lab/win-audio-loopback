@@ -1,0 +1,194 @@
+using System.Text.Json;
+
+namespace Wvac.LiveAudio;
+
+internal static class Program
+{
+    private const int MaximumSeconds = 300;
+
+    public static async Task<int> Main(string[] args)
+    {
+        try
+        {
+            if (args.Length == 0)
+            {
+                return Emit(ExitCode.InvalidArguments, "invalid_arguments", false);
+            }
+
+            return args[0].ToLowerInvariant() switch
+            {
+                "selftest" when args.Length == 1 => RunSelfTest(),
+                "probe" when args.Length == 1 => RunProbe(),
+                "verify" => await RunVerifyAsync(args[1..]).ConfigureAwait(false),
+                _ => Emit(ExitCode.InvalidArguments, "invalid_arguments", false)
+            };
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Exception messages can contain endpoint IDs or COM paths.
+            return Emit(ExitCode.RuntimeFailure, "runtime_failure", false);
+        }
+    }
+
+    private static int RunSelfTest()
+    {
+        var result = SelfTests.Run();
+        return Emit(
+            result.Passed ? ExitCode.Success : ExitCode.SelfTestFailure,
+            result.Passed ? "selftest_pass" : "selftest_failure",
+            false,
+            result.PublicDetails);
+    }
+
+    private static int RunProbe()
+    {
+        using var defaults = DefaultEndpointSnapshot.Take();
+        using var endpoints = EndpointSet.FindAndValidate();
+        var unchanged = defaults.IsUnchanged();
+
+        if (!unchanged)
+        {
+            return Emit(ExitCode.DefaultEndpointChanged, "defaults_changed", false,
+                new { endpoint_contract = endpoints.IsComplete });
+        }
+
+        return Emit(
+            endpoints.IsComplete ? ExitCode.Success : ExitCode.PrerequisiteFailure,
+            endpoints.IsComplete ? "probe_pass" : "endpoint_contract_failure",
+            true,
+            new
+            {
+                endpoint_contract = endpoints.IsComplete,
+                exact_names = endpoints.ExactNames,
+                exact_flows = endpoints.ExactFlows,
+                format_supported = endpoints.FormatSupported,
+                volume_ready = endpoints.VolumeReady,
+                duplicate_free = endpoints.DuplicateFree
+            });
+    }
+
+    private static async Task<int> RunVerifyAsync(string[] args)
+    {
+        if (!VerifyOptions.TryParse(args, MaximumSeconds, out var options))
+        {
+            return Emit(ExitCode.InvalidArguments, "invalid_arguments", false);
+        }
+
+        using var cancellation = new CancellationTokenSource();
+        ConsoleCancelEventHandler handler = (_, eventArgs) =>
+        {
+            eventArgs.Cancel = true;
+            cancellation.Cancel();
+        };
+        Console.CancelKeyPress += handler;
+
+        try
+        {
+            using var defaults = DefaultEndpointSnapshot.Take();
+            using var endpoints = EndpointSet.FindAndValidate();
+            if (!endpoints.IsComplete)
+            {
+                return Emit(ExitCode.PrerequisiteFailure, "endpoint_contract_failure",
+                    defaults.IsUnchanged(), new { endpoint_contract = false });
+            }
+
+            LiveAudioReport report;
+            try
+            {
+                report = await LiveAudioRunner.RunAsync(endpoints, defaults, options, cancellation.Token)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                var unchangedAfterCancellation = defaults.IsUnchanged();
+                return Emit(
+                    unchangedAfterCancellation ? ExitCode.RuntimeFailure : ExitCode.DefaultEndpointChanged,
+                    unchangedAfterCancellation ? "cancelled" : "defaults_changed",
+                    unchangedAfterCancellation);
+            }
+            var unchanged = defaults.IsUnchanged();
+            if (!unchanged)
+            {
+                return Emit(ExitCode.DefaultEndpointChanged, "defaults_changed", false,
+                    report.PublicDetails);
+            }
+
+            return Emit(report.ExitCode, report.Status, true, report.PublicDetails);
+        }
+        finally
+        {
+            Console.CancelKeyPress -= handler;
+        }
+    }
+
+    private static int Emit(int code, string status, bool defaultsUnchanged, object? details = null)
+    {
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            status,
+            defaults_unchanged = defaultsUnchanged,
+            details
+        }));
+        return code;
+    }
+}
+
+internal static class ExitCode
+{
+    public const int Success = 0;
+    public const int InvalidArguments = 2;
+    public const int SelfTestFailure = 3;
+    public const int PrerequisiteFailure = 4;
+    public const int IntegrityFailure = 5;
+    public const int IsolationFailure = 6;
+    public const int DefaultEndpointChanged = 7;
+    public const int RuntimeFailure = 8;
+}
+
+internal sealed record VerifyOptions(string Mode, IReadOnlyList<string> Cases, int Seconds)
+{
+    public bool Exclusive => StringComparer.Ordinal.Equals(Mode, "exclusive");
+
+    public static bool TryParse(string[] args, int maximumSeconds, out VerifyOptions options)
+    {
+        var mode = "shared";
+        var requestedCase = "all";
+        var seconds = 10;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        for (var index = 0; index < args.Length; index++)
+        {
+            var name = args[index];
+            if (name is not ("--mode" or "--case" or "--seconds") ||
+                !seen.Add(name) || ++index >= args.Length)
+            {
+                options = default!;
+                return false;
+            }
+
+            var value = args[index];
+            switch (name)
+            {
+                case "--mode" when value is "shared" or "exclusive":
+                    mode = value;
+                    break;
+                case "--case" when value is "a" or "b" or "simultaneous" or "all":
+                    requestedCase = value;
+                    break;
+                case "--seconds" when int.TryParse(value, out var parsed) &&
+                                            parsed is >= 3 && parsed <= maximumSeconds:
+                    seconds = parsed;
+                    break;
+                default:
+                    options = default!;
+                    return false;
+            }
+        }
+
+        IReadOnlyList<string> cases = requestedCase == "all"
+            ? new[] { "a", "b", "simultaneous" }
+            : new[] { requestedCase };
+        options = new VerifyOptions(mode, cases, seconds);
+        return true;
+    }
+}

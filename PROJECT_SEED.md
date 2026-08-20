@@ -37,6 +37,7 @@ Windows 11 x64へ、互いに完全に独立した2本の仮想オーディオCa
 - x64検証端末のtoolchainはVisual Studio Build Tools 17.14.39、MSVC 14.44.35207である。
 - driver install、test signing設定、HVCI設定変更、再起動は、source実装やbuildとは別の外部作用である。
 - 実機PoC直前のProject-local toolはread-only readiness確認だけに限定する。test signing、対象限定install／rollback、BCD、BitLocker、Secure Boot、HVCI、再起動、既定audioの変更は自動化せず、本人承認後に各対象をreadbackしながら行う。
+- x64検証端末へ.NET 10.0.400 SDKを導入済みで、test-only WASAPIハーネスをbuildできる。
 
 ## Decisions
 
@@ -48,6 +49,7 @@ Windows 11 x64へ、互いに完全に独立した2本の仮想オーディオCa
 - SysVADは`third_party/sysvad-provenance.json`の27-file allowlistだけをraw Git blobとして保持する。WIL、APO、sideband、SaveData、tone generator、sample endpoint／package fileは取り込まない。
 - Meeting Copilotとは別Project・別repository・別licenseで保守する。
 - private evidence保存、公開診断UI、installer高度化は実音声PoCより先に行わない。
+- `NAudio.Wasapi`／`NAudio.Core` 2.3.0は、locked restoreするx64実音声ハーネスだけの限定依存とする。kernel driver、配布package、Meeting Copilot本体へ入れない。
 
 ## Open Questions
 
@@ -110,6 +112,7 @@ HOUGAで、provenance固定→user-mode transport/isolation test→driver source
 - 自動検査: provenance/hash、license境界、format/ring buffer、A/B isolation、overflow/underrun/reset、source boundary、build、静的解析
 - UI・実機確認: x64 endpoint列挙、録音/再生、双方向連続伝送、HVCI、既定device不変、uninstall復元
 - 現在のbuild証拠: commit `d79c12d`をWindows 11 x64上でWDK／SDK NuGet 10.0.26100.6584、Visual Studio Build Tools 17.14.39、MSVC 14.44.35207を使ってbuildした。Spectre対策有効・warning 0のDebug／Release、AMD64、INF検証、catalog生成、未署名を確認済み。driver loadと実音声は未確認として扱う。
+- 現在の実音声ハーネス証拠: Windows 11 x64／.NET SDK 10.0.400でlocked restore、warning 0 build、pure `selftest`成功を確認した。driver未導入状態の`probe`／`verify`は4 endpointを見つけず、既定audioを変えずexit 4で停止した。実endpoint、shared／exclusive伝送、5分連続は未確認として扱う。
 
 ## Gitと納品
 

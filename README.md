@@ -20,6 +20,7 @@ Playback endpointへ書かれた48 kHz / 16-bit / stereo PCMを、同じCableの
 - 4 endpoint table、既定device化を禁止するINF、x64 build定義: source実装済み
 - WDK 10.0.26100.6584での診断用x64 build: Debug／Releaseともwarning 0
 - Spectre対策を有効にしたx64 build: Debug／Releaseともwarning 0で確認済み
+- x64実音声ハーネス: locked restore、warning 0 build、自己試験、未導入時のfail-closedまで確認済み
 - driver install、署名、HVCI、実音声: 未確認
 
 現時点の成果物は未署名で、install・実機loadを行っていません。Spectre有効buildの成功はsource／package gateの証拠であり、実音声成立の証拠ではありません。
@@ -65,6 +66,27 @@ Gitのwhitespace検査は新規の製品sourceへ適用します。byte単位で
 `tools/Get-WvacV1Readiness.ps1`は、固定WDK／SDK toolとx64 build packageのhash、対象device／driver packageの件数、Secure Boot、HVCI、BitLocker、再起動待ちを読み取ります。出力は真偽値・件数・固定statusだけで、device instance IDやaudio endpoint IDを出しません。TESTSIGNING、signed package、certificate、catalog membershipを検証しないため、install可能とは判定しません。
 
 このscriptは署名、certificate store、driver store、BCD、BitLocker、Secure Boot、HVCI、再起動、既定audioを変更しません。test signingと対象限定install／rollbackは自動installerにせず、本人承認後に各readbackを確認しながら実行します。
+
+### x64実音声ハーネス
+
+`tests/live/Wvac.LiveAudio`はdriverを変更せず、4 endpointをexplicitに開いてCable A/Bの伝送と分離を測るtest-only .NET consoleです。`net10.0-windows10.0.26100.0`／`win-x64`専用で、`NAudio.Wasapi`と`NAudio.Core` 2.3.0だけを直接参照します。umbrella `NAudio` packageは使いません。
+
+依存はexact versionと`packages.lock.json`で固定し、NuGet.org repository signatureを確認済みです。2026-08-20時点のNuGet vulnerability照会ではdirect／transitiveとも該当なしでした。NAudioはこのPoCだけの限定依存で、kernel driver、配布package、製品runtimeには入りません。
+
+```powershell
+dotnet restore tests/live/Wvac.LiveAudio/Wvac.LiveAudio.csproj --locked-mode
+dotnet build tests/live/Wvac.LiveAudio/Wvac.LiveAudio.csproj -c Release --no-restore
+dotnet run --project tests/live/Wvac.LiveAudio/Wvac.LiveAudio.csproj -c Release --no-build -- selftest
+dotnet run --project tests/live/Wvac.LiveAudio/Wvac.LiveAudio.csproj -c Release --no-build -- probe
+dotnet run --project tests/live/Wvac.LiveAudio/Wvac.LiveAudio.csproj -c Release --no-build -- verify --mode shared --case all --seconds 10
+dotnet run --project tests/live/Wvac.LiveAudio/Wvac.LiveAudio.csproj -c Release --no-build -- verify --mode exclusive --case all --seconds 300
+```
+
+`selftest`はdeviceを開かず、決定的PCM、alignment、exact hash、相関、gain、SNR、drop／insert、反対信号の回帰係数を検査します。`probe`と`verify`は4つのfriendly nameとflowをexact照合し、48 kHz／16-bit／stereoのshared／exclusive対応、mute解除、volume 99%以上をread-only確認します。不一致時は設定を変更せず停止します。
+
+`verify`はCaptureを先に開始し、Playback signalの前後に無音区間を置きます。exclusive modeはaligned PCMの完全一致、shared modeは相関・gain・SNRに加え、10秒windowごとの相関／SNRとlag変動2 frame以内を判定します。payload前後の両Cableが無音へ戻ること、片方向時は反対Cableが無音であること、同時時は反対信号の混入係数が閾値内であることも必須です。ハーネスが保持する音声配列とMemoryStreamは終了時に消去し、endpoint ID、PCM、例外本文、pathを出力・保存しません。loopback capture、既定endpoint setter、音声file、network APIは使いません。
+
+開始前、各case後、終了時にRender／Capture × Console／Multimedia／Communicationsの既定endpointをメモリ上で比較します。変化を検出した場合は他の結果より優先してexit 7です。現在のx64端末はdriver未導入なので、`probe`と`verify`が既定endpointを変えずexit 4で停止するところまで確認済みです。実endpointでの成功はtest signing／install後の未確認gateです。
 
 ## License
 

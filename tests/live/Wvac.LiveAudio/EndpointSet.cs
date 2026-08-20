@@ -1,0 +1,197 @@
+using System.Runtime.InteropServices;
+using NAudio.CoreAudioApi;
+using NAudio.Wave;
+
+namespace Wvac.LiveAudio;
+
+internal enum EndpointRole
+{
+    CableAPlayback,
+    CableARecording,
+    CableBPlayback,
+    CableBRecording
+}
+
+internal sealed class EndpointSet : IDisposable
+{
+    public const int SampleRate = 48_000;
+    public const int Channels = 2;
+    public const int BitsPerSample = 16;
+    public const int BytesPerFrame = 4;
+    public const int BytesPerSecond = SampleRate * BytesPerFrame;
+    public static WaveFormat CanonicalFormat => new WaveFormatExtensible(SampleRate, BitsPerSample, Channels);
+
+    private static readonly IReadOnlyDictionary<EndpointRole, (string Name, DataFlow Flow)> Contract =
+        new Dictionary<EndpointRole, (string, DataFlow)>
+        {
+            [EndpointRole.CableAPlayback] = ("Virtual Cable A Playback", DataFlow.Render),
+            [EndpointRole.CableARecording] = ("Virtual Cable A Recording", DataFlow.Capture),
+            [EndpointRole.CableBPlayback] = ("Virtual Cable B Playback", DataFlow.Render),
+            [EndpointRole.CableBRecording] = ("Virtual Cable B Recording", DataFlow.Capture)
+        };
+
+    private readonly Dictionary<EndpointRole, MMDevice> _devices;
+
+    private EndpointSet(Dictionary<EndpointRole, MMDevice> devices, bool exactNames, bool exactFlows,
+        bool formatSupported, bool volumeReady, bool duplicateFree)
+    {
+        _devices = devices;
+        ExactNames = exactNames;
+        ExactFlows = exactFlows;
+        FormatSupported = formatSupported;
+        VolumeReady = volumeReady;
+        DuplicateFree = duplicateFree;
+    }
+
+    public bool ExactNames { get; }
+    public bool ExactFlows { get; }
+    public bool FormatSupported { get; }
+    public bool VolumeReady { get; }
+    public bool DuplicateFree { get; }
+    public bool IsComplete => _devices.Count == Contract.Count && ExactNames && ExactFlows &&
+                              FormatSupported && VolumeReady && DuplicateFree;
+
+    public MMDevice this[EndpointRole role] => _devices[role];
+
+    public static EndpointSet FindAndValidate()
+    {
+        using var enumerator = new MMDeviceEnumerator();
+        var matches = new Dictionary<EndpointRole, List<(MMDevice Device, DataFlow Flow)>>();
+        foreach (var role in Contract.Keys)
+        {
+            matches[role] = new List<(MMDevice, DataFlow)>();
+        }
+
+        foreach (var flow in new[] { DataFlow.Render, DataFlow.Capture })
+        {
+            foreach (var device in enumerator.EnumerateAudioEndPoints(flow, DeviceState.Active))
+            {
+                EndpointRole? matchedRole = null;
+                foreach (var pair in Contract)
+                {
+                    if (StringComparer.Ordinal.Equals(pair.Value.Name, device.FriendlyName))
+                    {
+                        matchedRole = pair.Key;
+                        break;
+                    }
+                }
+                if (matchedRole is { } role)
+                {
+                    matches[role].Add((device, flow));
+                }
+                else
+                {
+                    device.Dispose();
+                }
+            }
+        }
+
+        var duplicateFree = matches.Values.All(list => list.Count <= 1);
+        var exactNames = matches.Values.All(list => list.Count == 1);
+        var exactFlows = exactNames && matches.All(pair => pair.Value[0].Flow == Contract[pair.Key].Flow);
+        var selected = new Dictionary<EndpointRole, MMDevice>();
+        foreach (var pair in matches)
+        {
+            if (pair.Value.Count == 1 && pair.Value[0].Flow == Contract[pair.Key].Flow)
+            {
+                selected[pair.Key] = pair.Value[0].Device;
+            }
+            else
+            {
+                foreach (var match in pair.Value)
+                {
+                    match.Device.Dispose();
+                }
+            }
+        }
+
+        var formatSupported = selected.Count == Contract.Count && selected.Values.All(SupportsContractFormat);
+        var volumeReady = selected.Count == Contract.Count && selected.Values.All(IsVolumeReady);
+        return new EndpointSet(selected, exactNames, exactFlows, formatSupported, volumeReady, duplicateFree);
+    }
+
+    private static bool SupportsContractFormat(MMDevice device)
+    {
+        try
+        {
+            using var client = device.AudioClient;
+            var format = CanonicalFormat;
+            return client.IsFormatSupported(AudioClientShareMode.Shared, format) &&
+                   client.IsFormatSupported(AudioClientShareMode.Exclusive, format);
+        }
+        catch (COMException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsVolumeReady(MMDevice device)
+    {
+        try
+        {
+            var volume = device.AudioEndpointVolume;
+            return !volume.Mute && volume.MasterVolumeLevelScalar >= 0.99f;
+        }
+        catch (COMException)
+        {
+            return false;
+        }
+    }
+
+    public void Dispose()
+    {
+        foreach (var device in _devices.Values)
+        {
+            device.Dispose();
+        }
+        _devices.Clear();
+    }
+}
+
+internal sealed class DefaultEndpointSnapshot : IDisposable
+{
+    private readonly MMDeviceEnumerator _enumerator;
+    private readonly Dictionary<(DataFlow Flow, Role Role), string?> _ids;
+
+    private DefaultEndpointSnapshot(MMDeviceEnumerator enumerator,
+        Dictionary<(DataFlow Flow, Role Role), string?> ids)
+    {
+        _enumerator = enumerator;
+        _ids = ids;
+    }
+
+    public static DefaultEndpointSnapshot Take()
+    {
+        var enumerator = new MMDeviceEnumerator();
+        var ids = new Dictionary<(DataFlow, Role), string?>();
+        foreach (var flow in new[] { DataFlow.Render, DataFlow.Capture })
+        {
+            foreach (var role in new[] { Role.Console, Role.Multimedia, Role.Communications })
+            {
+                ids[(flow, role)] = TryGetDefaultId(enumerator, flow, role);
+            }
+        }
+        return new DefaultEndpointSnapshot(enumerator, ids);
+    }
+
+    public bool IsUnchanged()
+    {
+        return _ids.All(pair => StringComparer.Ordinal.Equals(
+            pair.Value, TryGetDefaultId(_enumerator, pair.Key.Flow, pair.Key.Role)));
+    }
+
+    private static string? TryGetDefaultId(MMDeviceEnumerator enumerator, DataFlow flow, Role role)
+    {
+        try
+        {
+            using var device = enumerator.GetDefaultAudioEndpoint(flow, role);
+            return device.ID;
+        }
+        catch (COMException)
+        {
+            return null;
+        }
+    }
+
+    public void Dispose() => _enumerator.Dispose();
+}
