@@ -41,7 +41,7 @@ namespace wvac
             return STATUS_INVALID_PARAMETER;
         }
 
-        BYTE* storage = static_cast<BYTE*>(
+        UCHAR* storage = static_cast<UCHAR*>(
             ExAllocatePool2(POOL_FLAG_NON_PAGED, capacityBytes, kPoolTag));
         if (storage == nullptr)
         {
@@ -64,7 +64,7 @@ namespace wvac
     {
         KIRQL oldIrql;
         KeAcquireSpinLock(&m_lock, &oldIrql);
-        BYTE* storage = m_storage;
+        UCHAR* storage = m_storage;
         if (storage != nullptr)
         {
             m_core.Reset();
@@ -80,7 +80,7 @@ namespace wvac
         }
     }
 
-    NTSTATUS CableRing::Write(const BYTE* source, ULONG byteCount) noexcept
+    NTSTATUS CableRing::Write(const UCHAR* source, ULONG byteCount) noexcept
     {
         KIRQL oldIrql;
         KeAcquireSpinLock(&m_lock, &oldIrql);
@@ -89,7 +89,7 @@ namespace wvac
         return MapCoreStatus(status);
     }
 
-    NTSTATUS CableRing::Read(BYTE* destination, ULONG byteCount) noexcept
+    NTSTATUS CableRing::Read(UCHAR* destination, ULONG byteCount) noexcept
     {
         KIRQL oldIrql;
         KeAcquireSpinLock(&m_lock, &oldIrql);

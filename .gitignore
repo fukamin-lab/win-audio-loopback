@@ -1,5 +1,7 @@
 node_modules/
 out/
+packages/
+.tools/
 .vs/
 *.user
 *.suo

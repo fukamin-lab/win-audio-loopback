@@ -110,6 +110,10 @@ test("driver project is x64-only and builds the closed product source set", asyn
     new URL("../driver/VirtualAudioCable.sln", import.meta.url),
     "utf8",
   );
+  const packageProject = await readFile(
+    new URL("../driver/Package/Package.vcxproj", import.meta.url),
+    "utf8",
+  );
   const expectedSources = [
     "sysvad\\adapter.cpp",
     "sysvad\\basetopo.cpp",
@@ -133,6 +137,8 @@ test("driver project is x64-only and builds the closed product source set", asyn
   assert.match(project, /portcls\.lib/);
   assert.match(project, /stdunk\.lib/);
   assert.match(project, /libcntpr\.lib/);
+  assert.match(project, /<SignMode>Off<\/SignMode>/);
+  assert.match(packageProject, /<SignMode>Off<\/SignMode>/);
   assert.doesNotMatch(
     project,
     /ARM64|<Platform>Win32<\/Platform>|third_party|savedata|tonegenerator/i,
@@ -143,6 +149,42 @@ test("driver project is x64-only and builds the closed product source set", asyn
     2,
   );
   assert.doesNotMatch(solution, /BC8A1FFA-BEE3-4634-8014-F334798102B3/i);
+});
+
+test("WDK NuGet inputs are exact and generated tool state stays untracked", async () => {
+  const packages = await readFile(new URL("../packages.config", import.meta.url), "utf8");
+  const directoryProps = await readFile(
+    new URL("../Directory.Build.props", import.meta.url),
+    "utf8",
+  );
+  const gitignore = await readFile(new URL("../.gitignore", import.meta.url), "utf8");
+  const expectedPackages = [
+    "Microsoft.Windows.SDK.CPP",
+    "Microsoft.Windows.SDK.CPP.x64",
+    "Microsoft.Windows.WDK.x64",
+  ];
+  const actualPackages = [...packages.matchAll(/<package id="([^"]+)" version="([^"]+)"/g)]
+    .map((match) => ({ id: match[1], version: match[2] }));
+  assert.deepEqual(
+    actualPackages,
+    expectedPackages.map((id) => ({ id, version: "10.0.26100.6584" })),
+  );
+  assert.match(directoryProps, /<PinnedWdkVersion>10\.0\.26100\.6584<\/PinnedWdkVersion>/);
+  const requiredProps = ["PinnedWdkProps", "PinnedSdkX64Props", "PinnedSdkProps"];
+  for (const property of requiredProps) {
+    assert.match(directoryProps, new RegExp(`<${property}>[^<]+<\\/${property}>`));
+    assert.match(directoryProps, new RegExp(`<Error Condition="!Exists\\('\\$\\(${property}\\)'\\)"`));
+    assert.match(directoryProps, new RegExp(`Project="\\$\\(${property}\\)"`));
+  }
+  assert.match(
+    directoryProps,
+    /<Target Name="RequirePinnedWdkNuGetPackages" BeforeTargets="PrepareForBuild" Condition="'\$\(Platform\)' == 'x64'">/,
+  );
+  for (const id of expectedPackages) {
+    assert.match(directoryProps, new RegExp(`packages\\\\${id.replaceAll(".", "\\.")}\\.\\$\\(PinnedWdkVersion\\)`));
+  }
+  assert.match(gitignore, /^packages\/$/m);
+  assert.match(gitignore, /^\.tools\/$/m);
 });
 
 test("INF publishes four endpoints and prevents them becoming defaults", async () => {

@@ -49,13 +49,13 @@ namespace wvac
         // At DISPATCH_LEVEL, source must be nonpaged and resident.
         _IRQL_requires_max_(DISPATCH_LEVEL)
         NTSTATUS Write(
-            _In_reads_bytes_(byteCount) const BYTE* source,
+            _In_reads_bytes_(byteCount) const UCHAR* source,
             _In_ ULONG byteCount) noexcept;
 
         // At DISPATCH_LEVEL, destination must be nonpaged and resident.
         _IRQL_requires_max_(DISPATCH_LEVEL)
         NTSTATUS Read(
-            _Out_writes_bytes_(byteCount) BYTE* destination,
+            _Out_writes_bytes_(byteCount) UCHAR* destination,
             _In_ ULONG byteCount) noexcept;
 
         _IRQL_requires_max_(DISPATCH_LEVEL)
@@ -71,7 +71,7 @@ namespace wvac
 
     private:
         KSPIN_LOCK m_lock;
-        BYTE* m_storage;
+        UCHAR* m_storage;
         ULONG m_blockReasons;
         core::CableRingCore m_core;
     };

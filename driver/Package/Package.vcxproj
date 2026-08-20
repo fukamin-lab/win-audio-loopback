@@ -47,6 +47,7 @@
     <InstallMode>None</InstallMode>
     <EnableVerifier>false</EnableVerifier>
     <VerifyProjectOutput>true</VerifyProjectOutput>
+    <SignMode>Off</SignMode>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <DriverSign>

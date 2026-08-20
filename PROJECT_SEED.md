@@ -32,8 +32,9 @@ Windows 11 x64へ、互いに完全に独立した2本の仮想オーディオCa
 ## Current Assumptions
 
 - V1対象はWindows 11 x64。ARM64と旧Windowsは完了条件に含めない。
-- x64検証端末は利用可能だが、WDK/EWDK toolchainは未導入である。
-- Microsoft WDK 10.0.26100.6584または同版NuGetの利用規約への同意は、本人の明示確認前には代行しない。
+- x64検証端末は利用可能だが、公式Visual Studio WDK Build Tools componentは未導入である。
+- Microsoft WDK／SDK NuGet 10.0.26100.6584は本人確認後に取得し、3 packageの署名を検証済みである。
+- 現在端末にはVisual Studio WDK Build Tools componentとMSVC v14.44 x64/x86 Spectre-mitigated librariesがない。
 - driver install、test signing設定、HVCI設定変更、再起動は、source実装やbuildとは別の外部作用である。
 
 ## Decisions
@@ -49,7 +50,7 @@ Windows 11 x64へ、互いに完全に独立した2本の仮想オーディオCa
 
 ## Open Questions
 
-- WDK 10.0.26100.6584でのx64 build結果とINF検証結果
+- Spectre対策を有効にしたWDK 10.0.26100.6584最終x64 build結果
 - test signingから配布用署名へ進む場合の主体、費用、公開範囲
 
 ## Research Needed
@@ -60,7 +61,7 @@ Windows 11 x64へ、互いに完全に独立した2本の仮想オーディオCa
 
 ## Suggested Next Mode
 
-HOUGAで、provenance固定→user-mode transport/isolation test→driver source/build→明示承認後のx64 install・実音声PoCの順に進める。sourceとtestを先に完成させ、toolchain利用許諾や端末変更が必要になった時点で具体的な作用を示して本人確認を取る。
+HOUGAで、provenance固定→user-mode transport/isolation test→driver source/build→明示承認後のx64 install・実音声PoCの順に進める。次は不足する公式Visual Studio componentを本人確認後に追加し、Spectre対策を有効にした最終buildを通す。その後、別承認でx64 installと実音声PoCへ進む。
 
 ## 完了条件
 
@@ -107,7 +108,7 @@ HOUGAで、provenance固定→user-mode transport/isolation test→driver source
 
 - 自動検査: provenance/hash、license境界、format/ring buffer、A/B isolation、overflow/underrun/reset、source boundary、build、静的解析
 - UI・実機確認: x64 endpoint列挙、録音/再生、双方向連続伝送、HVCI、既定device不変、uninstall復元
-- 実行できない検証: toolchain未導入中はdriver build/loadを未確認として扱い、mockや文書で代替完了にしない。
+- 現在のbuild証拠: WDK 10.0.26100.6584の診断用Debug／Release x64 build、INF検証、catalog生成は成功。ただしSpectre対策を一時的に無効化しており、driver loadと実音声は未確認として扱う。
 
 ## Gitと納品
 

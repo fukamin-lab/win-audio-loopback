@@ -45,6 +45,7 @@
     <TargetName>wvac</TargetName>
     <OutDir>$(SolutionDir)out\driver\$(Configuration)\</OutDir>
     <IntDir>$(SolutionDir)out\obj\$(MSBuildProjectName)\$(Configuration)\</IntDir>
+    <SignMode>Off</SignMode>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>

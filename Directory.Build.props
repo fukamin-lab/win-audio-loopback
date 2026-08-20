@@ -1,0 +1,24 @@
+<Project>
+  <PropertyGroup>
+    <PinnedWdkVersion>10.0.26100.6584</PinnedWdkVersion>
+    <PinnedWdkProps>$(MSBuildThisFileDirectory)packages\Microsoft.Windows.WDK.x64.$(PinnedWdkVersion)\build\native\Microsoft.Windows.WDK.x64.props</PinnedWdkProps>
+    <PinnedSdkX64Props>$(MSBuildThisFileDirectory)packages\Microsoft.Windows.SDK.CPP.x64.$(PinnedWdkVersion)\build\native\Microsoft.Windows.SDK.cpp.x64.props</PinnedSdkX64Props>
+    <PinnedSdkProps>$(MSBuildThisFileDirectory)packages\Microsoft.Windows.SDK.CPP.$(PinnedWdkVersion)\build\native\Microsoft.Windows.SDK.cpp.props</PinnedSdkProps>
+  </PropertyGroup>
+
+  <Target Name="RequirePinnedWdkNuGetPackages" BeforeTargets="PrepareForBuild" Condition="'$(Platform)' == 'x64'">
+    <Error Condition="!Exists('$(PinnedWdkProps)')" Text="Pinned Microsoft.Windows.WDK.x64 $(PinnedWdkVersion) is missing. Run NuGet restore for packages.config before building." />
+    <Error Condition="!Exists('$(PinnedSdkX64Props)')" Text="Pinned Microsoft.Windows.SDK.CPP.x64 $(PinnedWdkVersion) is missing. Run NuGet restore for packages.config before building." />
+    <Error Condition="!Exists('$(PinnedSdkProps)')" Text="Pinned Microsoft.Windows.SDK.CPP $(PinnedWdkVersion) is missing. Run NuGet restore for packages.config before building." />
+  </Target>
+
+  <Import
+    Project="$(PinnedWdkProps)"
+    Condition="Exists('$(PinnedWdkProps)') and '$(Platform)' == 'x64'" />
+  <Import
+    Project="$(PinnedSdkX64Props)"
+    Condition="Exists('$(PinnedSdkX64Props)') and '$(Platform)' == 'x64'" />
+  <Import
+    Project="$(PinnedSdkProps)"
+    Condition="Exists('$(PinnedSdkProps)') and '$(Platform)' == 'x64'" />
+</Project>
