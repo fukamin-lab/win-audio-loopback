@@ -1,0 +1,116 @@
+# Windows Virtual Audio Cable — Project Seed
+
+このファイルは、汎用Windows OSS Virtual Audio Cableの目的、完了条件、書込み範囲、制約、検証方法を保持する正本である。
+
+## Idea Summary
+
+Windows 11 x64へ、互いに完全に独立した2本の仮想オーディオCableを提供する。各Cableは、再生endpointへ書かれたPCM音声を対応する録音endpointから読み出せる、汎用のローカル音声transportである。Meeting Copilot固有機能はdriverへ入れない。
+
+## Why It Might Matter
+
+ブラウザ会議、音声アシスタント、配信、録音など複数アプリ間の音声を、物理ケーブルや製品固有driverへ依存せず再現可能に接続できる。Meeting Copilot Windows V1では、Zoom→ChatGPTとChatGPT→Zoomを別経路にして自己ループを防ぐ基盤になる。
+
+## Target User
+
+- Windows 11 x64上で2アプリ間の音声を双方向に橋渡ししたい利用者
+- 汎用的で監査可能なOSS driverを必要とする開発者・検証担当者
+
+## Observed Pain
+
+- 既存OSS候補は、2本の独立Cable、現行Windows 11、HVCI、保守可能なsource provenanceを同時に満たす確証がない。
+- 1本のloopbackや共有bufferでは、双方向接続時に自己ループ、混線、ハウリングを起こしやすい。
+- Meeting Copilot本体はGPL-3.0-onlyであり、MS-PLのWindows sample sourceを同じ製品sourceへ混在させられない。
+
+## Proposed Solution
+
+- Microsoft SysVADの限定sourceを、exact upstream snapshotとMS-PL noticeを保持して土台として参照・採用する。
+- `Virtual Cable A Playback` → `Virtual Cable A Recording` と、`Virtual Cable B Playback` → `Virtual Cable B Recording` の4 endpointを提供する。
+- Cable A/Bはbuffer、lock、position、generation、format、counterを共有しない。
+- V1 transportは48 kHz、16-bit、stereo PCMを基準にし、overflowは古い完全frameから破棄、underrunは無音、resetはbufferを消去してgenerationを更新する。
+- 製品固有routingやbrowser自動化をdriverへ入れず、通常のWindows audio endpointとして公開する。
+
+## Current Assumptions
+
+- V1対象はWindows 11 x64。ARM64と旧Windowsは完了条件に含めない。
+- x64検証端末は利用可能だが、WDK/EWDK toolchainは未導入である。
+- Microsoft Enterprise WDK 2026の利用規約への同意は、本人の明示確認前には代行しない。
+- driver install、test signing設定、HVCI設定変更、再起動は、source実装やbuildとは別の外部作用である。
+
+## Decisions
+
+- License: `MS-PL`。第三者sourceのlicenseとprovenanceを同梱する。
+- SysVAD upstream repository commit: `717778a20ba4dd2440fe609f69153a1f8a64f597`
+- SysVAD subtree reference commit: `1fd430c78971c31b624b0773bbea825d8b480d55`
+- SysVAD subtree tree: `6fa502f5bfb3de1395a6c9ffe71e322fd9e28926`
+- WIL commit: `3c00e7f1d8cf9930bbb8e5be3ef0df65c84e8928`
+- Meeting Copilotとは別Project・別repository・別licenseで保守する。
+- private evidence保存、公開診断UI、installer高度化は実音声PoCより先に行わない。
+
+## Open Questions
+
+- SysVADから取り込む最小include closureと、4 endpoint用INF/property定義の最終形
+- WDK 28000 toolchainでWindows 11の対象build範囲をどこまで正式対応とするか
+- test signingから配布用署名へ進む場合の主体、費用、公開範囲
+
+## Research Needed
+
+- pinned SysVAD sourceの依存closure、build構成、HVCI制約をsource単位で確認する。
+- x64実機でendpoint列挙、5分/30分連続伝送、Cable A/B分離、overflow/underrun/reset、既定device不変を実測する。
+- Windows Driver Verifier、CodeQL/静的解析、必要なHLK項目の範囲を確定する。
+
+## Suggested Next Mode
+
+HOUGAで、provenance固定→user-mode transport/isolation test→driver source/build→明示承認後のx64 install・実音声PoCの順に進める。sourceとtestを先に完成させ、toolchain利用許諾や端末変更が必要になった時点で具体的な作用を示して本人確認を取る。
+
+## 完了条件
+
+- Windows 11 x64で4 endpointが列挙され、Cable A/Bを独立して選択できる。
+- 各Playbackへ入力した既知PCMが対応Recordingから一致して得られ、反対Cableへ漏れない。
+- 同時双方向、5分以上の連続動作、reset、underrun、overflowで停止・破損・自己増幅しない。
+- HVCI有効環境でdriver loadが拒否されず、少なくとも対象の静的検査と実機smokeを通る。
+- install前後で既定speaker/microphoneを勝手に変更せず、uninstall後に通常音声環境を復元できる。
+- README、license、third-party notices、exact provenance、build/test手順、既知の制約が揃う。
+
+完了と見なさないもの:
+
+- user-mode mockだけ、build成功だけ、endpoint列挙だけ
+- 1本のCableだけ、Cable A/Bが内部状態を共有する実装
+- Meeting Copilot専用名・専用protocolへ密結合したdriver
+- sourceを伴わないbinary、未確認の署名・HVCI・実音声経路
+
+## 実行方法
+
+- Execution mode: `houga`
+- HOUGA: `C:\dev\fukamin\company\operations\houga\AGENTS.md` の実行・検証契約を使う。
+
+## 対象と変更範囲
+
+- 主対象Project: `C:\dev\fukamin\development\windows-virtual-audio-cable`
+- read-only参照可: Meeting Copilotの音声要件、Microsoft公式資料、pinned upstream source
+- 初期write scope: このProject内のsource、test、docs、license、build metadata
+- 触らないもの: Meeting Copilot本体のruntime、他Project、既定audio設定、registry、driver store、署名設定
+
+## 制約
+
+- private audio、endpoint ID、会議内容をrepositoryや公開logへ保存しない。
+- 削除、移動、既存driverの置換、署名設定変更、driver install/uninstall、再起動は、対象と影響を示した本人承認後だけ行う。
+- push、公開repository作成、release、binary配布、課金、証明書取得は現在の許可に含めない。
+- upstream sourceはexact pin、allowlist、hash、license noticeを必須にし、勝手に最新版へ追随しない。
+
+## Local endpoint
+
+- Classification: `notApplicable`
+
+このProject自身はTCP/HTTP listenerを持たず、Windows audio endpointを提供するため、全社Local Endpoint採番の対象外である。
+
+## 検証計画
+
+- 自動検査: provenance/hash、license境界、format/ring buffer、A/B isolation、overflow/underrun/reset、source boundary、build、静的解析
+- UI・実機確認: x64 endpoint列挙、録音/再生、双方向連続伝送、HVCI、既定device不変、uninstall復元
+- 実行できない検証: toolchain未導入中はdriver build/loadを未確認として扱い、mockや文書で代替完了にしない。
+
+## Gitと納品
+
+- local commit: 論理単位ごとにtestと独立レビュー後に行う。
+- push・公開: 現在の会話で対象と作用が明示された場合だけ行う。
+- 最終報告: 実在するCable、実機で通った音声方向、通常環境への影響、未確認の署名・配布条件を分ける。
