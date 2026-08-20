@@ -19,10 +19,10 @@ Playback endpointへ書かれた48 kHz / 16-bit / stereo PCMを、同じCableの
 - 同じportable C++ coreを使うnative test: Visual C++ x64でbuild・実行済み
 - 4 endpoint table、既定device化を禁止するINF、x64 build定義: source実装済み
 - WDK 10.0.26100.6584での診断用x64 build: Debug／Releaseともwarning 0
-- Spectre対策を有効にした最終x64 build: 必要なMSVC library未導入のため未確認
+- Spectre対策を有効にしたx64 build: Debug／Releaseともwarning 0で確認済み
 - driver install、署名、HVCI、実音声: 未確認
 
-現時点の成果物は署名・install・実機loadを行っていません。診断用buildはSpectre対策を一時的に無効化したため、install候補にはしません。mockやbuild成功だけを実音声成立の証拠にはしません。
+現時点の成果物は未署名で、install・実機loadを行っていません。Spectre有効buildの成功はsource／package gateの証拠であり、実音声成立の証拠ではありません。
 
 ## Transport規約
 
@@ -54,9 +54,11 @@ Gitのwhitespace検査は新規の製品sourceへ適用します。byte単位で
 
 `third_party/sysvad`はbyte単位で固定した上流raw snapshotです。`driver/sysvad`はそこから派生した製品forkで、sampleのSaveData、tone generator、APO、sidebandを含めず、4 endpointとCable transportだけへ接続します。製品forkの変更履歴はGit commitで保持し、raw snapshotのhash正本とは混同しません。
 
-現在端末では、Microsoftカタログでhash固定されたWDK用MSBuild統合fileをproject内の無視対象領域へ展開し、OSやVisual Studio本体を変更せず診断用buildを行いました。Debug／Releaseともcompile、link、INF stamping、catalog生成がwarning 0で成功し、生成した`.sys`はAMD64、INFは`InfVerif /u`と`InfVerif /w`、packageは`Inf2Cat /os:10_25H2_X64 /uselocaltime`を通過しました。
+最初の診断では、Microsoftカタログから取得したWDK用MSBuild統合fileをproject内の無視対象領域へ展開し、Spectre対策だけを一時的に無効化してcompile問題を切り分けました。この診断成果物はinstall候補にしません。
 
-ただし現在端末には、公式のVisual Studio WDK Build Tools componentとMSVC v14.44 x64/x86 Spectre-mitigated librariesがありません。診断時だけ`Driver_SpectreMitigation=false`を指定しています。これらを公式に追加し、overrideなしでDebug／Releaseを再buildするまでは、製品用build gateを通過したとは扱いません。
+2026-08-20にWindows 11 x64検証端末へ公式Visual Studio Build Tools 17.14.39、WDK Build Tools component、MSVC 14.44.35207 x64/x86 Spectre-mitigated librariesを導入しました。commit `d79c12d`を、署名検証済みのWDK／SDK NuGet 10.0.26100.6584だけで復元し、`Driver_SpectreMitigation=false`を指定せず、MSBuild警告をエラー扱いにしてDebug／Releaseを再buildしました。評価値は`Driver_SpectreMitigation=Spectre`、compile commandは`/Qspectre`で、両構成ともwarning 0です。
+
+生成した`.sys`はAMD64、INFは`InfVerif /u`と`InfVerif /w`、packageは`Inf2Cat /os:10_25H2_X64 /uselocaltime`をerrors 0／warnings 0で通過しました。`.sys`と`.cat`はどちらも未署名で、x64端末にWDK test certificateは生成されていません。次のgateは、別の明示確認後に行うtest signing／driver installと、4 endpoint列挙・実音声です。
 
 ## License
 
