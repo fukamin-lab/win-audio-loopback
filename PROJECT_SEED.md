@@ -36,6 +36,7 @@ Windows 11 x64へ、互いに完全に独立した2本の仮想オーディオCa
 - Microsoft WDK／SDK NuGet 10.0.26100.6584は本人確認後に取得し、3 packageの署名を検証済みである。
 - x64検証端末のtoolchainはVisual Studio Build Tools 17.14.39、MSVC 14.44.35207である。
 - driver install、test signing設定、HVCI設定変更、再起動は、source実装やbuildとは別の外部作用である。
+- 実機PoC直前のProject-local toolはread-only readiness確認だけに限定する。test signing、対象限定install／rollback、BCD、BitLocker、Secure Boot、HVCI、再起動、既定audioの変更は自動化せず、本人承認後に各対象をreadbackしながら行う。
 
 ## Decisions
 

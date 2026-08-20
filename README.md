@@ -60,6 +60,12 @@ Gitのwhitespace検査は新規の製品sourceへ適用します。byte単位で
 
 生成した`.sys`はAMD64、INFは`InfVerif /u`と`InfVerif /w`、packageは`Inf2Cat /os:10_25H2_X64 /uselocaltime`をerrors 0／warnings 0で通過しました。`.sys`と`.cat`はどちらも未署名で、x64端末にWDK test certificateは生成されていません。次のgateは、別の明示確認後に行うtest signing／driver installと、4 endpoint列挙・実音声です。
 
+### 実機PoC直前のread-only確認
+
+`tools/Get-WvacV1Readiness.ps1`は、固定WDK／SDK toolとx64 build packageのhash、対象device／driver packageの件数、Secure Boot、HVCI、BitLocker、再起動待ちを読み取ります。出力は真偽値・件数・固定statusだけで、device instance IDやaudio endpoint IDを出しません。TESTSIGNING、signed package、certificate、catalog membershipを検証しないため、install可能とは判定しません。
+
+このscriptは署名、certificate store、driver store、BCD、BitLocker、Secure Boot、HVCI、再起動、既定audioを変更しません。test signingと対象限定install／rollbackは自動installerにせず、本人承認後に各readbackを確認しながら実行します。
+
 ## License
 
 このProjectはMS-PLです。SysVADを取り込む場合のexact provenanceは[third_party/sysvad-provenance.json](third_party/sysvad-provenance.json)と[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)で管理します。
