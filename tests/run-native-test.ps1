@@ -42,21 +42,42 @@ $nativeTests = @(
     }
 )
 
-foreach ($nativeTest in $nativeTests) {
-    $outputPath = Join-Path $outputDirectory ($nativeTest.Name + '.exe')
-    $sourceArguments = @($nativeTest.Sources | ForEach-Object { '"{0}"' -f $_ }) -join ' '
-    $includeArgument = if ([string]::IsNullOrWhiteSpace($nativeTest.Include)) {
-        ''
+function Invoke-NativeTests {
+    foreach ($nativeTest in $nativeTests) {
+        $outputPath = Join-Path $outputDirectory ($nativeTest.Name + '.exe')
+        $sourceArguments = @($nativeTest.Sources | ForEach-Object { '"{0}"' -f $_ }) -join ' '
+        $includeArgument = if ([string]::IsNullOrWhiteSpace($nativeTest.Include)) {
+            ''
+        }
+        else {
+            ' /I"{0}"' -f $nativeTest.Include
+        }
+        $commandLine = 'call "{0}" >nul && cl.exe /nologo /std:c++17 /EHsc /W4 /WX{1} {2} /Fo:"{4}\\" /Fe:"{3}" && "{3}"' -f `
+            $vcvars, $includeArgument, $sourceArguments, $outputPath, $outputDirectory
+        & $env:ComSpec /d /s /c $commandLine
+        if ($LASTEXITCODE -ne 0) {
+            throw ('Portable native test failed: {0}' -f $nativeTest.Name)
+        }
     }
-    else {
-        ' /I"{0}"' -f $nativeTest.Include
-    }
-    $commandLine = 'call "{0}" >nul && cl.exe /nologo /std:c++17 /EHsc /W4 /WX{1} {2} /Fo:"{4}\\" /Fe:"{3}" && "{3}"' -f `
-        $vcvars, $includeArgument, $sourceArguments, $outputPath, $outputDirectory
-    & $env:ComSpec /d /s /c $commandLine
-    if ($LASTEXITCODE -ne 0) {
-        throw ('Portable native test failed: {0}' -f $nativeTest.Name)
-    }
+}
+
+# vcvars appends its tool paths. An inherited PATH near cmd.exe's 8191-character
+# limit can fail before the compiler starts. Use only Windows tool paths for this
+# process, then restore the caller's PATH even if build or execution fails.
+$originalPath = $env:PATH
+try {
+    $windowsRoot = [Environment]::GetFolderPath('Windows')
+    $systemDirectory = [Environment]::GetFolderPath('System')
+    $env:PATH = @(
+        $systemDirectory,
+        $windowsRoot,
+        (Join-Path $systemDirectory 'Wbem'),
+        (Join-Path $systemDirectory 'WindowsPowerShell\v1.0')
+    ) -join ';'
+    Invoke-NativeTests
+}
+finally {
+    $env:PATH = $originalPath
 }
 
 Write-Output ('Portable native tests passed: {0}' -f $nativeTests.Count)

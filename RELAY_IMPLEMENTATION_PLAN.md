@@ -564,6 +564,9 @@ ProofOperator内の`FirstSoundProcessPort`は、既存production process binding
 固定timeout／出力上限をpin-bound childとして一度だけ実行する。戻り値はexact public schema、固定順
 step、producer-consistentなexit／defaults／verdict、完全終了・drain・空stderrを要求し、失敗stepを
 保持する。port自身はapproval、Run ID、RecoveryCard、ledger、public CLI、process launcherを持たない。
+2026-10-02のsource候補では、PASSの10秒／300秒、48 kHzでのexact frame数、両clockの差1秒以内、
+bind／openのframe 0、stop-residualと直前の5分結果のframe一致を追加照合する。FAILのpartial結果は保持する。
+この候補のC# build／selftestは実行環境の権限で未検証であり、従来のselftest PASSを今回の差分へ流用しない。
 L0の`IFirstSoundConnection`と既定disabled compositionには未接続なので、source/selftest PASSは
 real First Soundを実行した証拠ではなく、`routeReadiness=NOT_PROVEN`、
 `realOperationsPerformed=false`を維持する。
