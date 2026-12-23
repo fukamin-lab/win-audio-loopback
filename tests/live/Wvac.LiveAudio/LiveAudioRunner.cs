@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Threading.Channels;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
@@ -163,10 +164,13 @@ internal static class LiveAudioRunner
         using var analysisB = new StreamingSignalAnalysis(activeB ? 2 : null,
             simultaneous ? 1 : null, expectedFrames, options.Exclusive,
             signalProfile: signalProfile);
+        var measure = DiagnosticBytes(options) != 0;
+        using var s1A = measure ? new S1Measurement(activeA ? 1 : 0, signalProfile) : null;
+        using var s1B = measure ? new S1Measurement(activeB ? 2 : 0, signalProfile) : null;
         using var captureA = new CaptureSession(endpoints[EndpointRole.CableARecording],
-            shareMode, analysisA);
+            shareMode, analysisA, s1A);
         using var captureB = new CaptureSession(endpoints[EndpointRole.CableBRecording],
-            shareMode, analysisB);
+            shareMode, analysisB, s1B);
         using var playbackA = activeA ? new PlaybackSession(
             endpoints[EndpointRole.CableAPlayback], shareMode, 1, expectedFrames,
             signalProfile) : null;
@@ -212,16 +216,28 @@ internal static class LiveAudioRunner
             elapsed.SystemMonotonicElapsedSeconds, elapsed.UnbiasedElapsedSeconds);
         var peakRetainedBytes = checked(captureA.PeakRetainedPcmBytes +
             captureB.PeakRetainedPcmBytes +
-            (simultaneous ? QuadratureToneSignal.RetainedLookupPcmBytes : 0));
+            (simultaneous ? QuadratureToneSignal.RetainedLookupPcmBytes : 0) +
+            (measure ? S1Measurement.MaximumBytes : 0));
         var runtimePass = !captureA.Failed && !captureB.Failed && playbackCompleted &&
             MaximumConfiguredCaseRetainedPcmBytes <= RetainedPcmLimitBytes &&
-            MaximumConfiguredCaseRetainedBytes <= RetainedPcmLimitBytes &&
+            MaximumConfiguredCaseRetainedBytes + DiagnosticBytes(options) <= RetainedPcmLimitBytes &&
             peakRetainedBytes <= RetainedPcmLimitBytes && duration.DurationRequirementMet;
 
-        return Evaluate(requestedCase, options, resultA, resultB, runtimePass,
+        var s1 = measure ? S1Measurement.Report(s1A!, s1B!,
+            playbackCompleted && !captureA.Failed && !captureB.Failed &&
+            !duration.SleepGapDetected && elapsed.SystemMonotonicElapsedSeconds >= 12 &&
+            elapsed.UnbiasedElapsedSeconds >= 12) : null;
+        var strict = Evaluate(requestedCase, options, resultA, resultB, runtimePass,
             duration, expectedFrames, processedFrames, windowCount,
             expectedWindowCount, peakRetainedBytes, playbackCompleted,
             playbackFramesA, playbackFramesB);
+        if (s1 is null) return strict;
+
+        // Preserve the protected receipt schema and the original exit status.
+        var diagnostic = JsonSerializer.SerializeToNode(strict.PublicDetails)!.AsObject();
+        diagnostic["strict_pass"] = strict.ExitCode == ExitCode.Success;
+        diagnostic["s1"] = JsonSerializer.SerializeToNode(s1);
+        return strict with { PublicDetails = diagnostic };
     }
 
     internal static TimeSpan PlaybackDeadline(int requestedSeconds)
@@ -419,11 +435,11 @@ internal static class LiveAudioRunner
             sleep_gap_detected = duration.SleepGapDetected,
             bounded_peak_retained_pcm_bytes = peakRetainedBytes,
             configured_case_retained_pcm_upper_bound_bytes =
-                MaximumConfiguredCaseRetainedPcmBytes,
+                MaximumConfiguredCaseRetainedPcmBytes + DiagnosticBytes(options),
             configured_queue_metadata_upper_bound_bytes =
                 2 * CaptureSession.MaximumQueueMetadataBytes,
             configured_case_retained_upper_bound_bytes =
-                MaximumConfiguredCaseRetainedBytes,
+                MaximumConfiguredCaseRetainedBytes + DiagnosticBytes(options),
             retained_pcm_limit_bytes = RetainedPcmLimitBytes,
             capture_complete = resultA.Completed && resultB.Completed,
             integrity_pass = integrity,
@@ -509,6 +525,10 @@ internal static class LiveAudioRunner
         amplification_detected = metrics.Value.AmplificationDetected,
         pass = PassesTailDynamics(metrics.Value)
     };
+
+    private static int DiagnosticBytes(VerifyOptions options) =>
+        !options.SelectorFromStdin && !options.Exclusive && options.Seconds == 12
+            ? S1Measurement.MaximumBytes : 0;
 
     private static double? Finite(double? value)
         => value is not null && double.IsFinite(value.Value) ? value : null;
@@ -877,7 +897,7 @@ internal sealed class CaptureSession : IDisposable
     private bool _disposed;
 
     public CaptureSession(MMDevice device, AudioClientShareMode shareMode,
-        StreamingSignalAnalysis analysis)
+        StreamingSignalAnalysis analysis, S1Measurement? measurement = null)
     {
         _analysis = analysis;
         _capture = new WasapiCapture(device, true, 20)
@@ -887,7 +907,11 @@ internal sealed class CaptureSession : IDisposable
         };
         try
         {
-            _pipeline = new PooledCapturePipeline(analysis.Process, QueueItemCapacity,
+            _pipeline = new PooledCapturePipeline((pcm, token) =>
+            {
+                measurement?.Append(pcm);
+                analysis.Process(pcm, token);
+            }, QueueItemCapacity,
                 MaximumQueuedPcmBytes, MaximumBlockBytes);
             _capture.DataAvailable += OnDataAvailable;
             _capture.RecordingStopped += (_, args) =>

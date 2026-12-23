@@ -53,6 +53,7 @@ internal static class Program
         var digestKeyChannel = DigestKeyChannelSelfTests.Run();
         var firstSound = FirstSoundSelfTests.Run();
         var selection = EndpointSet.SelectionSelfTest();
+        var s1 = S1Measurement.SelfTest();
         var details = JsonSerializer.SerializeToNode(result.PublicDetails)?.AsObject() ?? [];
         details["endpoint_attestation"] = JsonSerializer.SerializeToNode(attestation.PublicDetails);
         details["target_absent_attestor_smoke"] =
@@ -63,8 +64,9 @@ internal static class Program
             JsonSerializer.SerializeToNode(digestKeyChannel.PublicDetails);
         details["first_sound"] = JsonSerializer.SerializeToNode(firstSound.PublicDetails);
         details["endpoint_selection"] = selection;
+        details["s1"] = s1;
         var passed = result.Passed && attestation.Passed && targetAbsentAttestorSmoke.Passed &&
-            ordinaryAudioSmoke.Passed && digestKeyChannel.Passed && firstSound.Passed && selection;
+            ordinaryAudioSmoke.Passed && digestKeyChannel.Passed && firstSound.Passed && selection && s1;
         return Emit(
             passed ? ExitCode.Success : ExitCode.SelfTestFailure,
             passed ? "selftest_pass" : "selftest_failure",
