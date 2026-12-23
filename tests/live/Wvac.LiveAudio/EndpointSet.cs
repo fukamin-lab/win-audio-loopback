@@ -259,7 +259,37 @@ internal sealed class EndpointSet : IDisposable
         return new EndpointSet(devices, true, true, true, true, true);
     }
 
-    public static EndpointSet FindAndValidate()
+    // Friendly names are presentation strings and may include the adapter name.
+    internal static EndpointRole? SelectRole(string? description, DataFlow flow)
+    {
+        var match = MatchRole(null, null, description);
+        return match is { DeviceDescriptionExact: true } m && Contract[m.Role].Flow == flow
+            ? m.Role : null;
+    }
+
+    internal static bool SelectionSelfTest()
+    {
+        const string name = "Virtual Cable A Playback";
+        var match = MatchRole(name + " (Adapter)", "Adapter", name);
+        if (match is not { FriendlyNameComposite: true, DeviceDescriptionExact: true } ||
+            SelectRole(name, DataFlow.Render) != EndpointRole.CableAPlayback ||
+            SelectRole(name, DataFlow.Capture) != null ||
+            SelectRole(name + " (Adapter)", DataFlow.Render) != null ||
+            SelectRole(null, DataFlow.Render) != null) return false;
+        return true;
+    }
+
+    internal static bool HostedProbe =>
+        Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
+        Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted" &&
+        Environment.GetEnvironmentVariable("GITHUB_REPOSITORY") == "fukamin-lab/win-audio-loopback" &&
+        Environment.GetEnvironmentVariable("GITHUB_REF") == "refs/heads/work/first-sound" &&
+        Environment.GetEnvironmentVariable("WVAC_S1_PROBE") == "1";
+
+    internal object? HostedNames => HostedProbe ? _devices.ToDictionary(
+        pair => pair.Key.ToString(), pair => pair.Value.FriendlyName) : null;
+
+    public static EndpointSet FindAndValidate(bool prepareHostedVolume = false)
     {
         using var enumerator = new MMDeviceEnumerator();
         var matches = new Dictionary<EndpointRole, List<(MMDevice Device, DataFlow Flow)>>();
@@ -272,15 +302,7 @@ internal sealed class EndpointSet : IDisposable
         {
             foreach (var device in enumerator.EnumerateAudioEndPoints(flow, DeviceState.Active))
             {
-                EndpointRole? matchedRole = null;
-                foreach (var pair in Contract)
-                {
-                    if (StringComparer.Ordinal.Equals(pair.Value.Name, device.FriendlyName))
-                    {
-                        matchedRole = pair.Key;
-                        break;
-                    }
-                }
+                var matchedRole = SelectRole(TryReadDeviceDescription(device), flow);
                 if (matchedRole is { } role)
                 {
                     matches[role].Add((device, flow));
@@ -312,6 +334,15 @@ internal sealed class EndpointSet : IDisposable
         }
 
         var formatSupported = selected.Count == Contract.Count && selected.Values.All(SupportsContractFormat);
+        if (prepareHostedVolume && HostedProbe && formatSupported && duplicateFree)
+        {
+            foreach (var device in selected.Values.Where(device => !IsVolumeReady(device)))
+            {
+                var volume = device.AudioEndpointVolume;
+                volume.MasterVolumeLevelScalar = 1.0f;
+                volume.Mute = false;
+            }
+        }
         var volumeReady = selected.Count == Contract.Count && selected.Values.All(IsVolumeReady);
         return new EndpointSet(selected, exactNames, exactFlows, formatSupported, volumeReady, duplicateFree);
     }

@@ -52,6 +52,7 @@ internal static class Program
         var ordinaryAudioSmoke = OrdinaryAudioSmokeSelfTests.Run();
         var digestKeyChannel = DigestKeyChannelSelfTests.Run();
         var firstSound = FirstSoundSelfTests.Run();
+        var selection = EndpointSet.SelectionSelfTest();
         var details = JsonSerializer.SerializeToNode(result.PublicDetails)?.AsObject() ?? [];
         details["endpoint_attestation"] = JsonSerializer.SerializeToNode(attestation.PublicDetails);
         details["target_absent_attestor_smoke"] =
@@ -61,8 +62,9 @@ internal static class Program
         details["digest_key_channel"] =
             JsonSerializer.SerializeToNode(digestKeyChannel.PublicDetails);
         details["first_sound"] = JsonSerializer.SerializeToNode(firstSound.PublicDetails);
+        details["endpoint_selection"] = selection;
         var passed = result.Passed && attestation.Passed && targetAbsentAttestorSmoke.Passed &&
-            ordinaryAudioSmoke.Passed && digestKeyChannel.Passed && firstSound.Passed;
+            ordinaryAudioSmoke.Passed && digestKeyChannel.Passed && firstSound.Passed && selection;
         return Emit(
             passed ? ExitCode.Success : ExitCode.SelfTestFailure,
             passed ? "selftest_pass" : "selftest_failure",
@@ -99,7 +101,7 @@ internal static class Program
     private static int RunProbe()
     {
         using var defaults = DefaultEndpointSnapshot.TakeStrict();
-        using var endpoints = EndpointSet.FindAndValidate();
+        using var endpoints = EndpointSet.FindAndValidate(prepareHostedVolume: true);
         var visibility = EndpointSet.InspectVisibility();
         var unchanged = defaults.IsUnchangedStrict();
 
@@ -122,6 +124,7 @@ internal static class Program
             {
                 endpoint_contract = endpoints.IsComplete,
                 exact_names = endpoints.ExactNames,
+                display_names = endpoints.HostedNames,
                 exact_flows = endpoints.ExactFlows,
                 format_supported = endpoints.FormatSupported,
                 volume_ready = endpoints.VolumeReady,
