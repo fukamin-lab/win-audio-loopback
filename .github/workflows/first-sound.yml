@@ -1,0 +1,222 @@
+name: first-sound
+on:
+  push:
+    branches: [work/first-sound]
+
+permissions:
+  contents: read
+concurrency:
+  group: first-sound
+  cancel-in-progress: true
+env:
+  DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false'
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build unsigned Release x64 and self-contained verifier
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          nuget restore packages.config -PackagesDirectory packages -NonInteractive -Verbosity quiet
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          & "$vs\MSBuild\Current\Bin\amd64\MSBuild.exe" driver\VirtualAudioCable.sln /p:Configuration=Release /p:Platform=x64 /v:minimal /nologo
+          $package = 'driver\out\package\Release\Package'
+          New-Item -ItemType Directory bundle\driver | Out-Null
+          foreach ($name in 'wvac.sys','wvac.cat','VirtualAudioCable.inf') {
+            Copy-Item -LiteralPath "$package\$name" -Destination bundle\driver
+          }
+          (Get-FileHash bundle\driver\wvac.sys).Hash
+          dotnet publish tests/live/Wvac.LiveAudio -c Release -r win-x64 --self-contained true -o bundle/live -p:DebugType=None -p:DebugSymbols=false
+          $test = & .\bundle\live\Wvac.LiveAudio.exe selftest | ConvertFrom-Json
+          if ($test.status -ne 'selftest_pass' -or $test.details.s1 -ne $true) { throw 'Self-test failed' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unsigned-${{ github.run_attempt }}
+          path: bundle/
+          retention-days: 1
+          if-no-files-found: error
+
+  sound:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Check host before any driver operation
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory evidence | Out-Null
+          $bcd = bcdedit /enum '{current}'
+          $test = $LASTEXITCODE -eq 0 -and [bool]($bcd -match '^\s*testsigning\s+Yes\s*$')
+          $build = [Environment]::OSVersion.Version.Build
+          $hosted = $env:RUNNER_ENVIRONMENT -eq 'github-hosted'
+          $services = 'AudioEndpointBuilder','Audiosrv'
+          if ($hosted -and $test -and $build -ge 22000) {
+            foreach ($name in $services) {
+              if ((Get-Service $name).Status -ne 'Running') { Start-Service $name }
+            }
+          }
+          $running = @(Get-Service $services | Where-Object Status -eq Running).Count
+          @{build=$build; hosted=$hosted; testsigning=$test; running_services=$running; sha=$env:GITHUB_SHA; attempt=$env:GITHUB_RUN_ATTEMPT} |
+            ConvertTo-Json | Tee-Object evidence/environment.json
+          if (!$hosted -or !$test -or $build -lt 22000 -or $running -ne 2) { throw 'Environment prerequisites not met' }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: unsigned-${{ github.run_attempt }}
+          path: bundle
+      - name: Restore pinned Microsoft tools on this runner only
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          foreach ($id in 'Microsoft.Windows.WDK.x64','Microsoft.Windows.SDK.CPP') {
+            nuget install $id -Version 10.0.26100.6584 -OutputDirectory kits -NonInteractive -Verbosity quiet -Source https://api.nuget.org/v3/index.json
+          }
+          @'
+          function Get-Targets {
+            Get-PnpDevice | Where-Object { $_.HardwareID -contains 'Root\FukaminVirtualAudioCable' }
+          }
+          function Get-Packages {
+            Get-WindowsDriver -Online | Where-Object {
+              [IO.Path]::GetFileName($_.OriginalFileName) -eq 'VirtualAudioCable.inf' -and $_.ProviderName -eq 'Fukamin Lab'
+            }
+          }
+          function Get-Services {
+            Get-CimInstance Win32_SystemDriver -Filter "Name='wvac'"
+          }
+          '@ | Set-Content .\inventory.ps1
+          . .\inventory.ps1
+          if (@(Get-Targets).Count -or @(Get-Packages).Count -or @(Get-Services).Count) { throw 'Unexpected WVAC baseline' }
+          'WVAC_BASELINE=clean' >> $env:GITHUB_ENV
+      - name: Sign image then rebuild and sign catalog
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $wdk = 'kits\Microsoft.Windows.WDK.x64.10.0.26100.6584\c'
+          $sign = 'kits\Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\bin\10.0.26100.0\x64\signtool.exe'
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=WVAC-CI-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" -KeyExportPolicy NonExportable -CertStoreLocation Cert:\LocalMachine\My -NotAfter (Get-Date).AddDays(1)
+          $cert.Thumbprint | Set-Content -LiteralPath .\owned-thumbprint
+          $public = [Security.Cryptography.X509Certificates.X509Certificate2]::new($cert.RawData)
+          foreach ($name in 'Root','TrustedPublisher') {
+            $store = [Security.Cryptography.X509Certificates.X509Store]::new($name,'LocalMachine')
+            try { $store.Open('ReadWrite'); $store.Add($public) } finally { $store.Dispose() }
+          }
+          $dir = (Resolve-Path bundle\driver).Path
+          & $sign sign /q /sm /s My /sha1 $cert.Thumbprint /fd SHA256 "$dir\wvac.sys"
+          Remove-Item -LiteralPath "$dir\wvac.cat"
+          & "$wdk\bin\10.0.26100.0\x86\Inf2Cat.exe" "/driver:$dir" /os:10_X64
+          & $sign sign /q /sm /s My /sha1 $cert.Thumbprint /fd SHA256 "$dir\wvac.cat"
+          foreach ($name in 'wvac.sys','wvac.cat') { & $sign verify /q /pa "$dir\$name" }
+          & $sign verify /q /pa /c "$dir\wvac.cat" "$dir\wvac.sys"
+      - name: Install and verify the root device
+        shell: pwsh
+        run: |
+          . .\inventory.ps1
+          $devcon = 'kits\Microsoft.Windows.WDK.x64.10.0.26100.6584\c\tools\10.0.26100.0\x64\devcon.exe'
+          try {
+            & $devcon install bundle\driver\VirtualAudioCable.inf 'Root\FukaminVirtualAudioCable' | Out-Null
+            $exit = $LASTEXITCODE
+            for ($i=0; $i -lt 15; $i++) {
+              $devices = @(Get-Targets)
+              $running = @(Get-Services | Where-Object State -eq Running).Count
+              if ($devices.Count -eq 1 -and $devices[0].ConfigManagerErrorCode -eq 0 -and $running -eq 1) { break }
+              Start-Sleep -Seconds 1
+            }
+            @{devcon=$exit; devices=$devices.Count; problem=$devices[0].ConfigManagerErrorCode; running=$running} |
+              ConvertTo-Json | Tee-Object evidence/install.json
+            if ($exit -ne 0 -or $i -eq 15) { throw 'Device installation failed' }
+          } catch {
+            # Only fixed tokens and status codes from matching SetupAPI sections can leave the VM.
+            $sections = (Get-Content "$env:windir\INF\setupapi.dev.log" -Raw) -split '(?m)^>>>  \['
+            foreach ($section in $sections -match 'FukaminVirtualAudioCable|VirtualAudioCable\.inf|wvac\.sys') {
+              [regex]::Matches($section, '(?i)!!!|0x[0-9a-f]{8}\b|wvac\.sys|VirtualAudioCable\.inf|FukaminVirtualAudioCable|Exit status: (SUCCESS|FAILURE)') |
+                ForEach-Object Value | Add-Content evidence/setupapi.log
+            }
+            throw 'Installation or device readback failed'
+          }
+      - name: Probe and measure both cables
+        shell: pwsh
+        env:
+          WVAC_S1_PROBE: '1'
+        run: |
+          $exe = '.\bundle\live\Wvac.LiveAudio.exe'
+          for ($i=0; $i -lt 12; $i++) {
+            $raw = & $exe probe
+            $code = $LASTEXITCODE
+            $raw | Set-Content evidence/probe.json
+            if ($code -ne 4) { break }
+            Start-Sleep -Seconds 2
+          }
+          $probe = $raw | ConvertFrom-Json
+          $raw
+          if ($code -ne 0 -or $probe.details.endpoint_contract -ne $true -or @($probe.details.display_names.psobject.Properties).Count -ne 4) { throw 'WVAC endpoint contract failed' }
+          $passed = $true
+          foreach ($case in 'a','b','simultaneous') {
+            $raw = & $exe verify --mode shared --case $case --seconds 12
+            $exit = $LASTEXITCODE
+            $raw | Set-Content "evidence/$case.json"
+            $report = $raw | ConvertFrom-Json
+            $result = $report.details.cases[0]
+            $result.s1 | ConvertTo-Json -Depth 6 -Compress
+            "case=$case strict=$($result.strict_pass) status=$($report.status) exit=$exit"
+            if ($report.defaults_unchanged -ne $true -or $result.test_case -ne $case -or
+                $result.s1.passed -ne $true -or $exit -notin 0,5,6,8) { $passed = $false }
+          }
+          if (!$passed) { throw 'S1 audio criteria failed' }
+          exit 0
+      - name: Remove run-owned device, driver package and certificate and count residues
+        if: always() && env.WVAC_BASELINE == 'clean'
+        shell: pwsh
+        run: |
+          . .\inventory.ps1
+          $failures = 0
+          try {
+            foreach ($device in Get-Targets) {
+              pnputil /remove-device $device.InstanceId | Out-Null
+              if ($LASTEXITCODE) { $failures++ }
+            }
+          } catch { $failures++ }
+          try {
+            foreach ($pkg in Get-Packages) {
+              if ($pkg.Driver -notmatch '^oem\d+\.inf$') { throw 'Invalid package identity' }
+              pnputil /delete-driver $pkg.Driver /uninstall | Out-Null
+              if ($LASTEXITCODE) { $failures++ }
+            }
+          } catch { $failures++ }
+          $stores = 'TrustedPublisher','Root','My'
+          $subject = "CN=WVAC-CI-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          if (Test-Path .\owned-thumbprint) {
+            $id = Get-Content .\owned-thumbprint
+            if ($id -notmatch '^[A-F0-9]{40}$') { throw 'Invalid certificate identity' }
+            foreach ($store in $stores) {
+              try {
+                $path = "Cert:\LocalMachine\$store\$id"
+                if ((Test-Path $path) -and (Get-Item $path).Subject -eq $subject) {
+                  if ($store -eq 'My') { Remove-Item -LiteralPath $path -DeleteKey }
+                  else { Remove-Item -LiteralPath $path }
+                }
+              } catch { $failures++ }
+            }
+          }
+          $certs = @($stores | ForEach-Object { Get-ChildItem "Cert:\LocalMachine\$_" | Where-Object Subject -eq $subject })
+          $counts = @{devices=@(Get-Targets).Count; services=@(Get-Services).Count; packages=@(Get-Packages).Count; certificates=$certs.Count; errors=$failures}
+          $counts | ConvertTo-Json | Tee-Object evidence/cleanup.json
+          if (($counts.Values | Measure-Object -Sum).Sum -ne 0) { throw 'Incomplete cleanup' }
+          exit 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: evidence-${{ github.run_attempt }}
+          path: |
+            evidence/*.json
+            evidence/*.log
+          retention-days: 1
+          if-no-files-found: error
