@@ -350,7 +350,7 @@ test("operating rules preserve autonomous read-only work and the owner boundary"
 
   assert.match(projectRules, /管理者権限が必要でもOwner承認不要/u);
   assert.match(projectRules, /read-back、build\/test\/review成功、commit、push、進捗報告は停止条件ではない/u);
-  assert.match(projectRules, /exact private canonical repository `fukamin-lab\/windows-virtual-audio-cable`/u);
+  assert.match(projectRules, /exact public canonical repository `fukamin-lab\/win-audio-loopback` の `work\/first-sound`/u);
   assert.match(projectRules, /force push、history rewrite、repository\/branch削除、Public化/u);
   assert.match(projectRules, /driver install\/uninstall、device作成\/削除/u);
   assert.match(projectRules, /exact scope承認後はroutine stepごとに再確認せず/u);
