@@ -21,6 +21,34 @@ $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $outputDirectory = Join-Path $projectRoot 'out\native'
 New-Item -ItemType Directory -Force -Path $outputDirectory | Out-Null
 
+# Compile the actual WaveRT method bodies against the host shim. This catches
+# integration defects that portable arithmetic tests alone cannot exercise.
+$streamSource = Get-Content -LiteralPath (Join-Path $projectRoot `
+    'driver\sysvad\EndpointsCommon\minwavertstream.cpp') -Raw
+$streamMethods = @(
+    '(?m)^VOID CMiniportWaveRTStream::UpdatePosition\s*\(',
+    '(?m)^VOID CMiniportWaveRTStream::TransferCableBytes\s*\(',
+    '(?m)^NTSTATUS CMiniportWaveRTStream::GetReadPacket\s*\(',
+    '(?m)^void\s+TimerNotifyRT\s*\('
+)
+$extracted = foreach ($pattern in $streamMethods) {
+    $matches = [regex]::Matches($streamSource, $pattern)
+    if ($matches.Count -ne 1) { throw 'WaveRT method extraction is ambiguous.' }
+    $start = $matches[0].Index
+    $body = $streamSource.IndexOf('{', $start)
+    $depth = 1
+    $end = $body + 1
+    while ($end -lt $streamSource.Length -and $depth -gt 0) {
+        if ($streamSource[$end] -eq '{') { $depth++ }
+        elseif ($streamSource[$end] -eq '}') { $depth-- }
+        $end++
+    }
+    if ($body -lt 0 -or $depth -ne 0) { throw 'WaveRT method body is incomplete.' }
+    $streamSource.Substring($start, $end - $start)
+}
+[IO.File]::WriteAllText((Join-Path $outputDirectory 'wavert_stream_methods.inc'),
+    ($extracted -join "`n`n"), [Text.UTF8Encoding]::new($false))
+
 $nativeTests = @(
     [pscustomobject]@{
         Name = 'cable_ring_core_test'
@@ -39,6 +67,11 @@ $nativeTests = @(
         Name = 'wavert_transport_core_test'
         Sources = @((Join-Path $projectRoot 'tests\native\wavert_transport_core_test.cpp'))
         Include = $null
+    },
+    [pscustomobject]@{
+        Name = 'wavert_stream_regression_test'
+        Sources = @((Join-Path $projectRoot 'tests\native\wavert_stream_regression_test.cpp'))
+        Include = $outputDirectory
     }
 )
 
