@@ -164,6 +164,12 @@ jobs:
             $exit = $LASTEXITCODE
             $raw | Set-Content "evidence/$case.json"
             $report = $raw | ConvertFrom-Json
+            if (@($report.details.cases).Count -ne 1 -or $null -eq $report.details.cases) {
+              "case=$case status=$($report.status) exit=$exit stage=$($report.details.stage) exception=$($report.details.exception) hresult=$($report.details.hresult)"
+              $passed = $false
+              if ($report.defaults_unchanged -ne $true) { break }
+              continue
+            }
             $result = $report.details.cases[0]
             $result.s1 | ConvertTo-Json -Depth 6 -Compress
             "case=$case strict=$($result.strict_pass) status=$($report.status) exit=$exit"

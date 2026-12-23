@@ -46,10 +46,19 @@ internal static class LiveAudioRunner
                 return AttestationFailure(options, results);
             }
             LiveAudioReport result;
+            string stage = "prepare";
             try
             {
                 result = await RunCaseAsync(
-                    endpoints, options, requestedCase, cancellationToken).ConfigureAwait(false);
+                    endpoints, options, requestedCase, cancellationToken,
+                    value => stage = value).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not (OperationCanceledException or
+                TimeoutException or OutOfMemoryException) && DiagnosticBytes(options) != 0)
+            {
+                return new LiveAudioReport(ExitCode.RuntimeFailure, "diagnostic_exception",
+                    new { requestedCase, stage, exception = ex.GetType().Name,
+                        hresult = $"0x{ex.HResult:X8}" });
             }
             catch (TimeoutException)
             {
@@ -146,7 +155,8 @@ internal static class LiveAudioRunner
     }
 
     private static async Task<LiveAudioReport> RunCaseAsync(EndpointSet endpoints,
-        VerifyOptions options, string requestedCase, CancellationToken cancellationToken)
+        VerifyOptions options, string requestedCase, CancellationToken cancellationToken,
+        Action<string> stage)
     {
         var expectedFrames = checked((long)options.Seconds * EndpointSet.SampleRate);
         var shareMode = options.Exclusive
@@ -167,24 +177,33 @@ internal static class LiveAudioRunner
         var measure = DiagnosticBytes(options) != 0;
         using var s1A = measure ? new S1Measurement(activeA ? 1 : 0, signalProfile) : null;
         using var s1B = measure ? new S1Measurement(activeB ? 2 : 0, signalProfile) : null;
+        stage("capture_a_init");
         using var captureA = new CaptureSession(endpoints[EndpointRole.CableARecording],
             shareMode, analysisA, s1A);
+        stage("capture_b_init");
         using var captureB = new CaptureSession(endpoints[EndpointRole.CableBRecording],
             shareMode, analysisB, s1B);
+        stage("render_a_init");
         using var playbackA = activeA ? new PlaybackSession(
             endpoints[EndpointRole.CableAPlayback], shareMode, 1, expectedFrames,
             signalProfile) : null;
+        stage("render_b_init");
         using var playbackB = activeB ? new PlaybackSession(
             endpoints[EndpointRole.CableBPlayback], shareMode, 2, expectedFrames,
             signalProfile) : null;
 
+        stage("capture_a_start");
         captureA.Start();
+        stage("capture_b_start");
         captureB.Start();
         await Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken).ConfigureAwait(false);
 
         var clock = ProofClock.Start();
+        stage("render_a_start");
         playbackA?.Start();
+        stage("render_b_start");
         playbackB?.Start();
+        stage("stream");
         var playbacks = new[] { playbackA?.Completion, playbackB?.Completion }
             .Where(task => task is not null).Cast<Task>().ToArray();
         await WaitForPlaybackCompletionAsync(
@@ -194,6 +213,7 @@ internal static class LiveAudioRunner
         await captureB.StopAsync(cancellationToken).ConfigureAwait(false);
         var elapsed = clock.Stop();
 
+        stage("analysis");
         var resultA = analysisA.Complete();
         var resultB = analysisB.Complete();
         var activeResults = new List<StreamingSignalResult>(2);
