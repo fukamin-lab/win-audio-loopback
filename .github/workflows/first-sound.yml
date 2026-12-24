@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: first-sound
-  cancel-in-progress: true
+  cancel-in-progress: false
 env:
   DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -159,7 +159,7 @@ jobs:
           @{machine=Read-Consent "HKLM:\$path"; user=Read-Consent "HKCU:\$path"; desktop=Read-Consent "HKCU:\$path\NonPackaged"
             policy=$policy; audio_capture=$access; session_zero=([Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0)
           } | ConvertTo-Json -Compress | Tee-Object evidence/consent.json
-      - name: Probe and measure both cables
+      - name: Probe both cables before allowing capture
         shell: pwsh
         env:
           WVAC_S1_PROBE: '1'
@@ -175,6 +175,36 @@ jobs:
           $probe = $raw | ConvertFrom-Json
           $raw
           if ($code -ne 0 -or $probe.details.endpoint_contract -ne $true -or @($probe.details.display_names.psobject.Properties).Count -ne 4) { throw 'WVAC endpoint contract failed' }
+          $capture = $probe.details.visibility.enumerated_endpoints.capture
+          if ($capture.total_count -ne 2 -or $capture.active_count -ne 2 -or
+              $probe.details.display_names.CableARecording -cne 'Virtual Cable A Recording (Windows Virtual Audio Cable)' -or
+              $probe.details.display_names.CableBRecording -cne 'Virtual Cable B Recording (Windows Virtual Audio Cable)') {
+            throw 'Capture endpoints are not exclusively WVAC'
+          }
+          $before = Get-Content -Raw evidence/consent.json | ConvertFrom-Json
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -cne 'fukamin-lab/win-audio-loopback' -or
+              $env:GITHUB_REF -cne 'refs/heads/work/first-sound' -or [Environment]::OSVersion.Version.Build -ne 26100 -or
+              (Get-CimInstance Win32_OperatingSystem).ProductType -ne 3 -or
+              $before.machine -ne 'Allow' -or $before.desktop -ne 'Allow' -or $before.user -ne 'Deny' -or
+              $before.audio_capture -ne 'DeniedByUser' -or $before.session_zero -ne $false) { throw 'Unexpected recording baseline' }
+          foreach ($scope in 'HKLM:','HKCU:') {
+            $policy = "$scope\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy"
+            if (Test-Path -LiteralPath $policy) {
+              $key = Get-Item -LiteralPath $policy
+              if (($key.GetValueNames() + $key.GetSubKeyNames()) -match 'Microphone') { throw 'Managed microphone policy' }
+            }
+          }
+          $path = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone'
+          if ((Get-ItemPropertyValue -LiteralPath $path -Name Value) -cne 'Deny') { throw 'Consent changed' }
+          'Deny' | Set-Content .\restore-consent
+          Set-ItemProperty -LiteralPath $path -Name Value -Value Allow
+          if ((Get-ItemPropertyValue -LiteralPath $path -Name Value) -cne 'Allow') { throw 'Consent not applied' }
+          'WVAC capture consent: Deny -> Allow'
+      - name: Measure both cables
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $exe = '.\bundle\live\Wvac.LiveAudio.exe'
           $passed = $true
           foreach ($case in 'a','b','simultaneous') {
             $raw = & $exe verify --mode shared --case $case --seconds 12
@@ -195,6 +225,16 @@ jobs:
           }
           if (!$passed) { throw 'S1 audio criteria failed' }
           exit 0
+      - name: Restore and verify original user recording consent
+        if: always()
+        shell: pwsh
+        run: |
+          if (!(Test-Path -LiteralPath .\restore-consent)) { exit 0 }
+          $path = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone'
+          Set-ItemProperty -LiteralPath $path -Name Value -Value Deny
+          $ok = (Get-ItemPropertyValue -LiteralPath $path -Name Value) -ceq 'Deny'
+          @{original='Deny'; restored_to_deny=$ok} | ConvertTo-Json -Compress | Tee-Object evidence/restoration.json
+          if (!$ok) { throw 'STOP: recording consent restoration failed' }
       - name: Remove run-owned device, driver package and certificate and count residues
         if: always() && env.WVAC_BASELINE == 'clean'
         shell: pwsh
