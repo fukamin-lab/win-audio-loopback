@@ -112,6 +112,34 @@ int main()
     }
     transport.SetAdapterAvailable(TRUE);
 
+    // An empty capture before the first write must not consume the lead.
+    constexpr ULONG halfLead = 240 * kFrameBytes;
+    const UCHAR silence[halfLead]{};
+    UCHAR block[halfLead + kFrameBytes];
+    const auto baseline = cableA->GetStatistics();
+    cableA->Reset();
+    if (cableA->Read(block, halfLead) != STATUS_SUCCESS ||
+        !Equal(block, silence, halfLead) ||
+        cableA->Write(frameA, sizeof(frameA)) != STATUS_SUCCESS ||
+        cableA->Read(block, halfLead) != STATUS_SUCCESS ||
+        !Equal(block, silence, halfLead) ||
+        cableA->GetStatistics().AvailableBytes != sizeof(frameA) ||
+        cableA->Read(block, sizeof(block)) != STATUS_SUCCESS ||
+        !Equal(block, silence, halfLead) ||
+        !Equal(block + halfLead, frameA, sizeof(frameA)))
+    {
+        return 10;
+    }
+    const auto primed = cableA->GetStatistics();
+    if (primed.SilenceBytes - baseline.SilenceBytes != 3 * halfLead ||
+        primed.BytesReadFromCable - baseline.BytesReadFromCable != sizeof(frameA) ||
+        cableA->Write(frameB, sizeof(frameB)) != STATUS_SUCCESS ||
+        cableA->Read(outputA, sizeof(outputA)) != STATUS_SUCCESS ||
+        !Equal(outputA, frameB, sizeof(frameB)))
+    {
+        return 11;
+    }
+
     transport.Destroy();
     if (transport.Get(CableId::A) != nullptr ||
         transport.Get(CableId::B) != nullptr)

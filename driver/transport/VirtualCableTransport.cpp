@@ -102,7 +102,8 @@ namespace wvac
     {
         KIRQL oldIrql;
         KeAcquireSpinLock(&m_lock, &oldIrql);
-        m_core.Reset();
+        // Accumulate 10 ms of render lead to absorb render/capture timer jitter.
+        m_core.Reset(kSamplesPerSecond / 100);
         KeReleaseSpinLock(&m_lock, oldIrql);
     }
 

@@ -54,6 +54,7 @@ namespace wvac::core
             m_readOffset = 0;
             m_writeOffset = 0;
             m_availableBytes = 0;
+            m_startupSilenceBytes = 0;
             m_generation = 1;
             m_bytesAccepted = 0;
             m_bytesReadFromCable = 0;
@@ -73,6 +74,7 @@ namespace wvac::core
             m_readOffset = 0;
             m_writeOffset = 0;
             m_availableBytes = 0;
+            m_startupSilenceBytes = 0;
             m_generation = 0;
             m_bytesAccepted = 0;
             m_bytesReadFromCable = 0;
@@ -147,6 +149,19 @@ namespace wvac::core
                 return Status::Ok;
             }
 
+            // Start the lead only when PCM first arrives. Charge it in frames
+            // across reads so even a single queued frame is eventually released.
+            if (!m_copyProtected && m_availableBytes != 0 && m_startupSilenceBytes != 0)
+            {
+                const size_t lead = byteCount < m_startupSilenceBytes
+                    ? byteCount : m_startupSilenceBytes;
+                ZeroBytes(destination, lead);
+                AddCounter(m_silenceBytes, lead);
+                m_startupSilenceBytes -= lead;
+                destination += lead;
+                byteCount -= lead;
+            }
+
             const size_t readableBytes = m_copyProtected
                 ? 0
                 : ((byteCount < m_availableBytes) ? byteCount : m_availableBytes);
@@ -165,7 +180,7 @@ namespace wvac::core
             return Status::Ok;
         }
 
-        void Reset() noexcept
+        void Reset(size_t startupFrames = 0) noexcept
         {
             if (!IsInitialized())
             {
@@ -175,6 +190,8 @@ namespace wvac::core
             m_readOffset = 0;
             m_writeOffset = 0;
             m_availableBytes = 0;
+            m_startupSilenceBytes = startupFrames <= m_capacityBytes / m_frameBytes
+                ? startupFrames * m_frameBytes : m_capacityBytes;
             IncrementGeneration();
         }
 
@@ -279,6 +296,7 @@ namespace wvac::core
         size_t m_readOffset;
         size_t m_writeOffset;
         size_t m_availableBytes;
+        size_t m_startupSilenceBytes;
         Counter m_generation;
         Counter m_bytesAccepted;
         Counter m_bytesReadFromCable;
