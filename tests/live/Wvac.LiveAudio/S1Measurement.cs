@@ -11,6 +11,8 @@ internal sealed class S1Measurement(int cable, SignalProfile profile) : IDisposa
     private const int Window = Rate / 10;
     private const int Millisecond = Rate / 1000;
     private const double Threshold = 0.999;
+    private const int PlaybackDb = -30;
+    internal static readonly double PlaybackScale = Math.Pow(10, PlaybackDb / 20.0);
     internal const int Capacity = 15 * EndpointSet.BytesPerSecond;
     internal const int MaximumBytes = 2 * Capacity + 2 * 12 * EndpointSet.BytesPerSecond;
     private readonly byte[] buffer = new byte[Capacity];
@@ -44,6 +46,7 @@ internal sealed class S1Measurement(int cable, SignalProfile profile) : IDisposa
         return new
         {
             passed = transport && left.passed && right.passed && good >= 95,
+            playback_db = PlaybackDb,
             transport, good_windows = good, window_ms = 100, threshold = Threshold,
             interruption_resolution_ms = 1, cable_a = left, cable_b = right
         };
@@ -157,6 +160,21 @@ internal sealed class S1Measurement(int cable, SignalProfile profile) : IDisposa
 
     internal static bool SelfTest()
     {
+        foreach (var profile in new[] { SignalProfile.IndependentStereo, SignalProfile.QuadratureTone })
+        {
+            var provider = new DeterministicSignalProvider(1, Window, profile, s1Level: true);
+            var lead = EndpointSet.BytesPerSecond / 2;
+            var output = new byte[lead + Window * 4];
+            int n = provider.Read(output, 0, lead + 3);
+            if (n != lead + 3 || provider.Read(output, n, output.Length - n) != output.Length - n)
+                return false;
+            var sent = MemoryMarshal.Cast<byte, short>(output.AsSpan(lead));
+            var original = MemoryMarshal.Cast<byte, short>(DeterministicSignal.Create(1, Window, profile));
+            for (int i = 0; i < sent.Length; i++)
+                if (Math.Abs((int)sent[i]) > 1036 || Math.Abs(sent[i] - original[i] * PlaybackScale) > 0.5)
+                    return false;
+            if (Compare(sent, original, 0) < Threshold) return false;
+        }
         using var active = new S1Measurement(1, SignalProfile.IndependentStereo);
         active.Append(DeterministicSignal.Create(1, 12 * Rate));
         if (active.Measure() is not { passed: true, good_windows: 100, interruption_count: 0 })

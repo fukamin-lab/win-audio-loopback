@@ -186,11 +186,11 @@ internal static class LiveAudioRunner
         stage("render_a_init");
         using var playbackA = activeA ? new PlaybackSession(
             endpoints[EndpointRole.CableAPlayback], shareMode, 1, expectedFrames,
-            signalProfile) : null;
+            signalProfile, measure) : null;
         stage("render_b_init");
         using var playbackB = activeB ? new PlaybackSession(
             endpoints[EndpointRole.CableBPlayback], shareMode, 2, expectedFrames,
-            signalProfile) : null;
+            signalProfile, measure) : null;
 
         stage("capture_a_start");
         captureA.Start();
@@ -559,19 +559,21 @@ internal sealed class DeterministicSignalProvider : IWaveProvider
     private readonly int _cable;
     private readonly SignalProfile _signalProfile;
     private readonly long _payloadFrames;
+    private readonly bool _s1Level;
     private readonly long _leadingBytes = EndpointSet.BytesPerSecond / 2;
     private readonly long _trailingBytes = EndpointSet.BytesPerSecond * 3L / 4L;
     private long _position;
     private long _payloadBytesSupplied;
 
     public DeterministicSignalProvider(int cable, long payloadFrames,
-        SignalProfile signalProfile = SignalProfile.IndependentStereo)
+        SignalProfile signalProfile = SignalProfile.IndependentStereo, bool s1Level = false)
     {
         if (cable is not (1 or 2)) throw new ArgumentOutOfRangeException(nameof(cable));
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(payloadFrames);
         _cable = cable;
         _signalProfile = signalProfile;
         _payloadFrames = payloadFrames;
+        _s1Level = s1Level;
         WaveFormat = EndpointSet.CanonicalFormat;
     }
 
@@ -608,6 +610,14 @@ internal sealed class DeterministicSignalProvider : IWaveProvider
         return supplied;
     }
 
+    private void ApplyPlaybackLevel(Span<byte> destination)
+    {
+        if (!_s1Level) return;
+        // Leave headroom for shared capture gain. Never rescale the recording.
+        foreach (ref short sample in MemoryMarshal.Cast<byte, short>(destination))
+            sample = (short)Math.Round(sample * S1Measurement.PlaybackScale);
+    }
+
     private void FillPayloadBytes(Span<byte> destination, long payloadByteOffset)
     {
         if (payloadByteOffset % EndpointSet.BytesPerFrame == 0 &&
@@ -615,6 +625,7 @@ internal sealed class DeterministicSignalProvider : IWaveProvider
         {
             DeterministicSignal.Fill(_cable, payloadByteOffset / EndpointSet.BytesPerFrame,
                 destination, _signalProfile);
+            ApplyPlaybackLevel(destination);
             return;
         }
 
@@ -628,6 +639,7 @@ internal sealed class DeterministicSignalProvider : IWaveProvider
                 var frameIndex = absoluteByte / EndpointSet.BytesPerFrame;
                 var withinFrame = checked((int)(absoluteByte % EndpointSet.BytesPerFrame));
                 DeterministicSignal.Fill(_cable, frameIndex, frame, _signalProfile);
+                ApplyPlaybackLevel(frame);
                 var copy = Math.Min(EndpointSet.BytesPerFrame - withinFrame,
                     destination.Length - destinationOffset);
                 frame.Slice(withinFrame, copy).CopyTo(destination[destinationOffset..]);
@@ -649,9 +661,9 @@ internal sealed class PlaybackSession : IDisposable
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public PlaybackSession(MMDevice device, AudioClientShareMode shareMode, int cable,
-        long payloadFrames, SignalProfile signalProfile)
+        long payloadFrames, SignalProfile signalProfile, bool s1Level = false)
     {
-        _provider = new DeterministicSignalProvider(cable, payloadFrames, signalProfile);
+        _provider = new DeterministicSignalProvider(cable, payloadFrames, signalProfile, s1Level);
         _output = new WasapiOut(device, shareMode, true, 20);
         _output.PlaybackStopped += (_, args) =>
         {

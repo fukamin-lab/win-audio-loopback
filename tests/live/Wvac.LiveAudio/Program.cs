@@ -127,6 +127,7 @@ internal static class Program
                 endpoint_contract = endpoints.IsComplete,
                 exact_names = endpoints.ExactNames,
                 display_names = endpoints.HostedNames,
+                levels = endpoints.HostedLevels,
                 exact_flows = endpoints.ExactFlows,
                 format_supported = endpoints.FormatSupported,
                 volume_ready = endpoints.VolumeReady,

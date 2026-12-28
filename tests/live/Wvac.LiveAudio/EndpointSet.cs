@@ -289,6 +289,9 @@ internal sealed class EndpointSet : IDisposable
     internal object? HostedNames => HostedProbe ? _devices.ToDictionary(
         pair => pair.Key.ToString(), pair => pair.Value.FriendlyName) : null;
 
+    internal object? HostedLevels => HostedProbe ? _devices.ToDictionary(
+        pair => pair.Key.ToString(), pair => pair.Value.AudioEndpointVolume.MasterVolumeLevel) : null;
+
     public static EndpointSet FindAndValidate(bool prepareHostedVolume = false)
     {
         using var enumerator = new MMDeviceEnumerator();
