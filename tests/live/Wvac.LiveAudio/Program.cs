@@ -19,6 +19,8 @@ internal static class Program
             return args[0].ToLowerInvariant() switch
             {
                 "selftest" when args.Length == 1 => RunSelfTest(),
+                "quality" when args is [_, "levels" or "repeat" or "long"] && EndpointSet.HostedProbe =>
+                    Emit(ExitCode.Success, "quality_measured", true, QualityCheck.Run(args[1])),
                 "probe" when args.Length == 1 => RunProbe(),
                 "verify" => await RunVerifyAsync(args[1..])
                     .ConfigureAwait(false),
@@ -28,7 +30,8 @@ internal static class Program
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             // Exception messages can contain endpoint IDs or COM paths.
-            return Emit(ExitCode.RuntimeFailure, "runtime_failure", false);
+            return Emit(ExitCode.RuntimeFailure, "runtime_failure", false,
+                new { exception = ex.GetType().Name, hresult = $"0x{ex.HResult:X8}" });
         }
     }
 
@@ -40,7 +43,9 @@ internal static class Program
         var details = JsonSerializer.SerializeToNode(result.PublicDetails)?.AsObject() ?? [];
         details["endpoint_selection"] = selection;
         details["s1"] = s1;
-        var passed = result.Passed && selection && s1;
+        var quality = QualityCheck.SelfTest();
+        details["quality"] = quality;
+        var passed = result.Passed && selection && s1 && quality;
         return Emit(
             passed ? ExitCode.Success : ExitCode.SelfTestFailure,
             passed ? "selftest_pass" : "selftest_failure",

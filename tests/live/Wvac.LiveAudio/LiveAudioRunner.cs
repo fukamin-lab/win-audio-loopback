@@ -221,6 +221,8 @@ internal static class LiveAudioRunner
 
         // Report S1 separately from the strict measurements and exit status.
         var diagnostic = JsonSerializer.SerializeToNode(strict.PublicDetails)!.AsObject();
+        diagnostic["strict_start_a"] = analysisA.AlignmentFrames;
+        diagnostic["strict_start_b"] = analysisB.AlignmentFrames;
         diagnostic["strict_pass"] = strict.ExitCode == ExitCode.Success;
         diagnostic["s1"] = JsonSerializer.SerializeToNode(s1);
         return strict with { PublicDetails = diagnostic };

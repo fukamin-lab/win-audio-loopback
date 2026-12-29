@@ -49,7 +49,7 @@ jobs:
   sound:
     needs: build
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Check host before any driver operation
         shell: pwsh
@@ -122,17 +122,37 @@ jobs:
           . .\inventory.ps1
           $devcon = 'kits\Microsoft.Windows.WDK.x64.10.0.26100.6584\c\tools\10.0.26100.0\x64\devcon.exe'
           try {
-            & $devcon install bundle\driver\VirtualAudioCable.inf 'Root\FukaminVirtualAudioCable' | Out-Null
-            $exit = $LASTEXITCODE
-            for ($i=0; $i -lt 15; $i++) {
-              $devices = @(Get-Targets)
-              $running = @(Get-Services | Where-Object State -eq Running).Count
-              if ($devices.Count -eq 1 -and $devices[0].ConfigManagerErrorCode -eq 0 -and $running -eq 1) { break }
-              Start-Sleep -Seconds 1
+            for ($cycle = 1; $cycle -le 5; $cycle++) {
+              if (@(Get-Targets).Count -or @(Get-Packages).Count -or @(Get-Services).Count) {
+                throw 'Unexpected state before installation'
+              }
+              & $devcon install bundle\driver\VirtualAudioCable.inf 'Root\FukaminVirtualAudioCable' | Out-Null
+              $exit = $LASTEXITCODE
+              for ($i=0; $i -lt 15; $i++) {
+                $devices = @(Get-Targets)
+                $running = @(Get-Services | Where-Object State -eq Running).Count
+                if ($devices.Count -eq 1 -and $devices[0].ConfigManagerErrorCode -eq 0 -and $running -eq 1) { break }
+                Start-Sleep -Seconds 1
+              }
+              @{devcon=$exit; devices=$devices.Count; problem=$devices[0].ConfigManagerErrorCode; running=$running} |
+                ConvertTo-Json | Tee-Object "evidence/install-$cycle.json"
+              if ($exit -ne 0 -or $i -eq 15) { throw 'Device installation failed' }
+              if ($cycle -eq 5) {
+                Copy-Item "evidence/install-$cycle.json" evidence/install.json
+                break
+              }
+              $pkgs = @(Get-Packages)
+              if ($pkgs.Count -ne 1 -or $pkgs[0].Driver -notmatch '^oem\d+\.inf$') {
+                throw 'Unexpected package identity'
+              }
+              pnputil /remove-device $devices[0].InstanceId | Out-Null
+              if ($LASTEXITCODE) { throw 'Cycle device removal failed' }
+              pnputil /delete-driver $pkgs[0].Driver /uninstall | Out-Null
+              if ($LASTEXITCODE) { throw 'Cycle package removal failed' }
+              $counts = @{devices=@(Get-Targets).Count; services=@(Get-Services).Count; packages=@(Get-Packages).Count}
+              $counts | ConvertTo-Json -Compress | Tee-Object "evidence/remove-$cycle.json"
+              if (($counts.Values | Measure-Object -Sum).Sum -ne 0) { throw 'Cycle cleanup failed' }
             }
-            @{devcon=$exit; devices=$devices.Count; problem=$devices[0].ConfigManagerErrorCode; running=$running} |
-              ConvertTo-Json | Tee-Object evidence/install.json
-            if ($exit -ne 0 -or $i -eq 15) { throw 'Device installation failed' }
           } catch {
             # Only fixed tokens and status codes from matching SetupAPI sections can leave the VM.
             $sections = (Get-Content "$env:windir\INF\setupapi.dev.log" -Raw) -split '(?m)^>>>  \['
@@ -225,6 +245,53 @@ jobs:
           }
           if (!$passed) { throw 'S1 audio criteria failed' }
           exit 0
+      - name: Measure saturation, start orders and continuous transport
+        shell: pwsh
+        timeout-minutes: 43
+        env:
+          WVAC_S1_PROBE: '1'
+        run: |
+          $exe = '.\bundle\live\Wvac.LiveAudio.exe'
+          $failed = @()
+          $invalid = @()
+          foreach ($mode in 'levels','repeat','long') {
+            $raw = & $exe quality $mode
+            $exit = $LASTEXITCODE
+            $raw | Set-Content "evidence/$mode.json"
+            $report = $raw | ConvertFrom-Json
+            if ($exit -ne 0 -or $report.status -ne 'quality_measured' -or $report.defaults_unchanged -ne $true) {
+              throw "Measurement failed in $mode"
+            }
+            if ($mode -eq 'repeat') {
+              "record first=$($report.details.recordFirstOk) play first=$($report.details.playFirstOk) stop errors=$($report.details.stops)"
+              if ($report.details.stops) { throw 'Stop error' }
+              if (@($report.details.failures | Where-Object { $_.result.fault }).Count) { $invalid += $mode }
+              elseif ($report.details.recordFirstOk -ne 100 -or $report.details.playFirstOk -ne 100) { $failed += $mode }
+            } else {
+              "mode=$mode elapsed=$($report.details.elapsed) instrument fault=$($report.details.fault)"
+              if ($report.details.stopErrors) { throw 'Stop error' }
+              if ($report.details.fault) { $invalid += $mode }
+              foreach ($data in $report.details.a.data,$report.details.b.data) {
+                if ($mode -eq 'levels') {
+                  if ($data.origin -lt 0 -or $data.sweep.Count -ne 13 -or
+                      @($data.sweep | Where-Object { $_.n -ne 38400 }).Count) {
+                    throw 'Inconclusive level calibration'
+                  }
+                } elseif ($data.measured -ne 86400000 -or $data.windows.Count -ne 180 -or
+                          $data.firstSamples -lt 900 -or $data.lastSamples -lt 900 -or
+                          $null -eq $data.start -or $null -eq $data.end) {
+                  $invalid += $mode
+                } elseif ($data.FailedWindows -or $data.Missing -or $data.Duplicate -or
+                          $data.Unknown -or $data.pending -or $data.Silence -or
+                          $data.Matched -ne 86400000 -or [Math]::Abs($data.delta) -gt 5) {
+                  $failed += $mode
+                }
+              }
+            }
+          }
+          @{inconclusive=$invalid; failed=$failed} | ConvertTo-Json -Compress | Tee-Object evidence/verdict.json
+          if ($invalid.Count) { throw "Inconclusive measurements: $invalid" }
+          if ($failed.Count) { throw "S2 thresholds missed: $failed" }
       - name: Restore and verify original user recording consent
         if: always()
         shell: pwsh

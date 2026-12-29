@@ -613,6 +613,7 @@ internal sealed class StreamingSignalAnalysis : IDisposable
     private int _alignmentBytes;
     private bool _alignmentEstablished;
     private int _alignmentFrames;
+    internal int AlignmentFrames => _alignmentFrames;
     private long _totalCaptureFrames;
     private long _lastAlignedInputEnd = -1;
     private long _windowCaptureStart;
