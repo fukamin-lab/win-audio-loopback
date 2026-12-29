@@ -11,7 +11,7 @@ internal sealed class S1Measurement(int cable, SignalProfile profile) : IDisposa
     private const int Window = Rate / 10;
     private const int Millisecond = Rate / 1000;
     private const double Threshold = 0.999;
-    private const int PlaybackDb = -30;
+    private static readonly int PlaybackDb = EndpointSet.HostedProbe ? 0 : -30;
     internal static readonly double PlaybackScale = Math.Pow(10, PlaybackDb / 20.0);
     internal const int Capacity = 15 * EndpointSet.BytesPerSecond;
     internal const int MaximumBytes = 2 * Capacity + 2 * 12 * EndpointSet.BytesPerSecond;

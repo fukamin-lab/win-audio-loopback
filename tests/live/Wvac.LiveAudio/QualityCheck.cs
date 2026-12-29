@@ -8,7 +8,7 @@ namespace Wvac.LiveAudio;
 internal static class QualityCheck
 {
     const int Rate = 48_000, Block = 480, Window = 10 * Rate;
-    const double Gain = 31.622776601683793; // Observed recording endpoint +30 dB.
+    const double Gain = 31.622776601683793; // Historical S2 reference, never applied to capture.
     static readonly double[] Levels = [-48, -36, -32, -31, -30.5, -30, -29.5, -29, -24, -18, -12, -6, 0];
     const int Step = Rate / 2;
 
@@ -24,9 +24,10 @@ internal static class QualityCheck
         return (short)(v * 4 - 1022);
     }
 
-    static short Send(int cable, int frame, int channel, bool sweep)
+    static short Send(int cable, int frame, int channel, bool sweep, bool original = false)
     {
-        if (!sweep || frame < Rate) return Symbol(cable, frame, channel);
+        if (!sweep || frame < Rate)
+            return (short)Math.Round(Symbol(cable, frame, channel) * (original ? 1 : Gain));
         int step = (frame - Rate) / Step;
         if (step >= Levels.Length) return 0;
         double phase = 2 * Math.PI * (frame % 48) / 48;
@@ -55,7 +56,7 @@ internal static class QualityCheck
         public object SweepRow(double db) => new { db, n, Peak, Clipped, Correlation, Ratio, Snr };
     }
 
-    sealed class Analysis(int cable, int seconds, bool sweep)
+    sealed class Analysis(int cable, int seconds, bool sweep, bool original = false)
     {
         readonly Meter[] levels = Levels.Select(_ => new Meter()).ToArray();
         readonly List<double> early = [], late = [];
@@ -63,6 +64,7 @@ internal static class QualityCheck
         readonly short[] history = new short[8];
         readonly List<object> windows = [];
         Meter left = new(), right = new();
+        readonly Meter referenceLeft = new(), referenceRight = new();
         int baselinePeak, baselineN;
         double baselinePower;
         int received, origin = -1, lag, bad, firstBad, measured;
@@ -75,8 +77,8 @@ internal static class QualityCheck
         {
             if (frame < 0) return false;
             int pos = 2 * (index & 3);
-            return Math.Abs(history[pos] - Symbol(cable, frame, 0) * Gain) <= 40 &&
-                   Math.Abs(history[pos + 1] - Symbol(cable, frame, 1) * Gain) <= 40;
+            return Math.Abs(history[pos] - Send(cable, frame, 0, false, original)) <= 2 &&
+                   Math.Abs(history[pos + 1] - Send(cable, frame, 1, false, original)) <= 2;
         }
 
         bool Sync(int frame)
@@ -103,11 +105,6 @@ internal static class QualityCheck
                 return;
             }
             int t = received - origin;
-            if (seconds == 0)
-            {
-                if (Match(t, received)) Matched++;
-                return;
-            }
             if (t >= seconds * Rate || t < Rate) return;
             measured++;
             if (sweep)
@@ -120,8 +117,10 @@ internal static class QualityCheck
             }
 
             // Fixed capture windows. A resync never hides a loss from SNR/correlation.
-            left.Add(Symbol(cable, t, 0) * Gain, l);
-            right.Add(Symbol(cable, t, 1) * Gain, r);
+            left.Add(Send(cable, t, 0, false, original), l);
+            right.Add(Send(cable, t, 1, false, original), r);
+            referenceLeft.Add(Symbol(cable, t, 0) * Gain, l);
+            referenceRight.Add(Symbol(cable, t, 1) * Gain, r);
             if (measured % Window == 0)
             {
                 double corr = Math.Min(left.Correlation, right.Correlation);
@@ -132,7 +131,11 @@ internal static class QualityCheck
                 MinGain = Math.Min(MinGain, lo);
                 MaxGain = Math.Max(MaxGain, hi);
                 if (corr < .999 || snr < 60 || lo < .995 || hi > 1.005) FailedWindows++;
-                windows.Add(new { corr, snr, lo, hi });
+                windows.Add(new { corr, snr, lo, hi,
+                    s2Lo = Math.Min(referenceLeft.Ratio, referenceRight.Ratio),
+                    s2Hi = Math.Max(referenceLeft.Ratio, referenceRight.Ratio),
+                    s2Snr = Math.Min(referenceLeft.Snr, referenceRight.Snr),
+                    s2Corr = Math.Min(referenceLeft.Correlation, referenceRight.Correlation) });
                 left = new();
                 right = new();
             }
@@ -140,7 +143,7 @@ internal static class QualityCheck
             if (!Match(frame, received) || bad != 0)
             {
                 if (bad++ == 0) firstBad = t;
-                if (Math.Abs((int)l) <= 40 && Math.Abs((int)r) <= 40) { Silence++; return; }
+                if (Math.Abs((int)l) <= 1 && Math.Abs((int)r) <= 1) { Silence++; return; }
                 if (bad < 4 || (bad > 12 && bad % 480 != 0)) return;
                 int delta = 0;
                 while (delta <= Rate && !Sync(frame + delta) &&
@@ -171,7 +174,7 @@ internal static class QualityCheck
             return samples[samples.Count / 2];
         }
 
-        public bool Detected => origin >= 0 && Matched >= Block;
+        public double ReferenceRatio => referenceLeft.Ratio;
         public object Report()
         {
             var start = Median(early);
@@ -189,7 +192,7 @@ internal static class QualityCheck
     sealed class Pair : IDisposable
     {
         readonly int cable, seconds;
-        readonly bool sweep;
+        readonly bool sweep, original;
         readonly AudioClient input, output;
         readonly AutoResetEvent ready = new(false);
         public void WaitForPeriod() => ready.WaitOne(10);
@@ -205,12 +208,13 @@ internal static class QualityCheck
         public bool InstrumentFault => discontinuities != 0 || underruns != 0;
         public bool Complete => sent >= (seconds + 1) * Rate;
 
-        public Pair(EndpointSet devices, int number, int duration, bool measureLevels)
+        public Pair(EndpointSet devices, int number, int duration, bool measureLevels, bool original)
         {
             cable = number;
-            seconds = duration == 0 ? 1 : duration;
+            seconds = duration;
             sweep = measureLevels;
-            Analyzer = new(cable, duration, sweep);
+            this.original = original;
+            Analyzer = new(cable, duration, sweep, original);
             input = devices[number == 1 ? EndpointRole.CableARecording : EndpointRole.CableBRecording].AudioClient;
             output = devices[number == 1 ? EndpointRole.CableAPlayback : EndpointRole.CableBPlayback].AudioClient;
             input.Initialize(AudioClientShareMode.Shared, AudioClientStreamFlags.None,
@@ -235,7 +239,7 @@ internal static class QualityCheck
                 for (int i = 0; i < Block; i++)
                     for (int ch = 0; ch < 2; ch++)
                         tx[i * 2 + ch] = sent < 12 * Block || sent >= seconds * Rate + 12 * Block ? (short)0 :
-                            Send(cable, sent + i - 12 * Block, ch, sweep);
+                            Send(cable, sent + i - 12 * Block, ch, sweep, original);
                 IntPtr data = render.GetBuffer(Block);
                 Marshal.Copy(tx, 0, data, tx.Length);
                 render.ReleaseBuffer(Block, AudioClientBufferFlags.None);
@@ -292,32 +296,30 @@ internal static class QualityCheck
     }
 
     static object Measure(EndpointSet devices, DefaultEndpointSnapshot defaults,
-        int seconds, bool playbackFirst, out bool passed, out int stopErrors)
+        string mode)
     {
-        using var a = new Pair(devices, 1, seconds, seconds == 8);
-        using var b = new Pair(devices, 2, seconds, seconds == 8);
+        int seconds = mode == "levels" ? 8 : 11;
+        using var a = new Pair(devices, 1, seconds, seconds == 8, mode == "original");
+        using var b = new Pair(devices, 2, seconds, seconds == 8, mode == "original");
         var timer = Stopwatch.StartNew();
         try
         {
-            if (playbackFirst) { a.Play(); b.Play(); a.Record(); b.Record(); }
-            else { a.Record(); b.Record(); a.Play(); b.Play(); }
+            a.Record(); b.Record(); a.Play(); b.Play();
             while (!a.Complete || !b.Complete)
             {
                 a.Write();
                 b.Write();
                 a.Read();
                 b.Read();
-                if (seconds == 0 && timer.ElapsedMilliseconds >= 350) break;
                 if (timer.Elapsed.TotalSeconds > seconds + 30) throw new TimeoutException();
                 a.WaitForPeriod();
             }
         }
         finally { a.Stop(); b.Stop(); }
         if (!defaults.IsUnchangedStrict()) throw new InvalidOperationException("Defaults changed");
-        stopErrors = a.StopErrors + b.StopErrors;
+        int stopErrors = a.StopErrors + b.StopErrors;
         bool fault = a.InstrumentFault || b.InstrumentFault;
-        passed = !fault && stopErrors == 0 && a.Analyzer.Detected && b.Analyzer.Detected;
-        return new { seconds, playbackFirst, elapsed = timer.Elapsed.TotalSeconds,
+        return new { seconds, mode, levels = devices.HostedLevels, elapsed = timer.Elapsed.TotalSeconds,
             fault, stopErrors, a = a.Report(), b = b.Report() };
     }
 
@@ -328,47 +330,32 @@ internal static class QualityCheck
         var visibility = EndpointSet.InspectVisibility().EnumeratedFlows[DataFlow.Capture];
         if (visibility.TotalCount != 2 || visibility.ActiveCount != 2)
             throw new InvalidOperationException();
-        if (mode != "repeat")
-        {
-            using var devices = EndpointSet.FindAndValidate();
-            if (!devices.IsComplete) throw new InvalidOperationException();
-            return Measure(devices, defaults, mode == "levels" ? 8 : 1801, false, out _, out _);
-        }
-
-        int recordFirstOk = 0, playFirstOk = 0, stops = 0;
-        var failures = new List<object>();
-        for (int i = 0; i < 200; ++i)
-        {
-            using var devices = EndpointSet.FindAndValidate();
-            if (!devices.IsComplete) throw new InvalidOperationException();
-            bool playFirst = i % 2 != 0;
-            var result = Measure(devices, defaults, 0, playFirst, out bool ok, out int errors);
-            stops += errors;
-            if (!ok) failures.Add(new { index = i, result });
-            else if (playFirst) playFirstOk++;
-            else recordFirstOk++;
-            if (stops != 0) break;
-        }
-        return new { recordFirstOk, playFirstOk, stops, failures };
+        using var devices = EndpointSet.FindAndValidate();
+        if (!devices.IsComplete) throw new InvalidOperationException();
+        return Measure(devices, defaults, mode);
     }
 
     public static bool SelfTest()
     {
-        static Analysis Simulate(int slip)
+        static Analysis Simulate(int slip, bool original = false)
         {
-            var a = new Analysis(1, 11, false);
+            var a = new Analysis(1, 11, false, original);
             for (int i = 0; i < 11 * Rate; ++i)
             {
                 int frame = i + (i >= 2 * Rate ? slip : 0);
-                short Sample(int channel) => (short)Math.Round(Symbol(1, frame, channel) * Gain);
+                short Sample(int channel) => Send(1, frame, channel, false, original);
                 a.Sample(Sample(0), Sample(1), 0);
             }
             return a;
         }
         var clean = Simulate(0);
+        var quiet = Simulate(0, true);
         var drop = Simulate(1);
         var duplicate = Simulate(-1);
-        return clean.WindowCount == 1 && clean.FailedWindows == 0 &&
+        return quiet.Matched == Window && quiet.FailedWindows == 0 &&
+            Math.Abs(quiet.ReferenceRatio * Gain - 1) < 1e-8 &&
+            Math.Abs(clean.ReferenceRatio - 1) < 1e-5 &&
+            clean.WindowCount == 1 && clean.FailedWindows == 0 &&
             clean.Matched == Window && clean.Missing == 0 && clean.Duplicate == 0 &&
             drop.Missing == 1 && drop.Duplicate == 0 && drop.FailedWindows == 1 &&
             duplicate.Duplicate == 1 && duplicate.Missing == 0 && duplicate.FailedWindows == 1;

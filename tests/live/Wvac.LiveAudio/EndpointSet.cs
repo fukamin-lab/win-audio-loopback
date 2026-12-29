@@ -262,7 +262,7 @@ internal sealed class EndpointSet : IDisposable
         Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
         Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted" &&
         Environment.GetEnvironmentVariable("GITHUB_REPOSITORY") == "fukamin-lab/win-audio-loopback" &&
-        Environment.GetEnvironmentVariable("GITHUB_REF") == "refs/heads/work/s3-slim" &&
+        Environment.GetEnvironmentVariable("GITHUB_REF") == "refs/heads/work/rec0db-compare" &&
         Environment.GetEnvironmentVariable("WVAC_S1_PROBE") == "1";
 
     internal object? HostedNames => HostedProbe ? _devices.ToDictionary(
@@ -270,6 +270,17 @@ internal sealed class EndpointSet : IDisposable
 
     internal object? HostedLevels => HostedProbe ? _devices.ToDictionary(
         pair => pair.Key.ToString(), pair => pair.Value.AudioEndpointVolume.MasterVolumeLevel) : null;
+
+    internal object? Preparation { get; private init; }
+
+    private static object Snapshot(Dictionary<EndpointRole, MMDevice> devices) =>
+        devices.ToDictionary(pair => pair.Key.ToString(), pair =>
+        {
+            var v = pair.Value.AudioEndpointVolume;
+            var range = v.VolumeRange;
+            return new { db = v.MasterVolumeLevel, scalar = v.MasterVolumeLevelScalar, v.Mute,
+                range.MinDecibels, range.MaxDecibels, range.IncrementDecibels };
+        });
 
     public static EndpointSet FindAndValidate(bool prepareHostedVolume = false)
     {
@@ -316,17 +327,32 @@ internal sealed class EndpointSet : IDisposable
         }
 
         var formatSupported = selected.Count == Contract.Count && selected.Values.All(SupportsContractFormat);
+        object? preparation = null;
         if (prepareHostedVolume && HostedProbe && formatSupported && duplicateFree)
         {
+            var captures = InspectVisibility().EnumeratedFlows[DataFlow.Capture];
+            if (captures.TotalCount != 2 || captures.ActiveCount != 2)
+                throw new InvalidOperationException();
+            var before = Snapshot(selected);
             foreach (var device in selected.Values.Where(device => !IsVolumeReady(device)))
             {
                 var volume = device.AudioEndpointVolume;
                 volume.MasterVolumeLevelScalar = 1.0f;
                 volume.Mute = false;
             }
+            var prepared = Snapshot(selected);
+            if (!selected.Values.All(IsVolumeReady)) throw new InvalidOperationException();
+            foreach (var role in new[] { EndpointRole.CableARecording, EndpointRole.CableBRecording })
+                selected[role].AudioEndpointVolume.MasterVolumeLevel = 0f;
+            preparation = new { before, prepared, comparison = Snapshot(selected) };
         }
-        var volumeReady = selected.Count == Contract.Count && selected.Values.All(IsVolumeReady);
-        return new EndpointSet(selected, exactNames, exactFlows, formatSupported, volumeReady, duplicateFree);
+        var volumeReady = selected.Count == Contract.Count && selected.All(pair =>
+            HostedProbe ? !pair.Value.AudioEndpointVolume.Mute &&
+                Math.Abs(pair.Value.AudioEndpointVolume.MasterVolumeLevel) < .001f &&
+                (Contract[pair.Key].Flow == DataFlow.Capture || IsVolumeReady(pair.Value))
+                : IsVolumeReady(pair.Value));
+        return new EndpointSet(selected, exactNames, exactFlows, formatSupported, volumeReady, duplicateFree)
+            { Preparation = preparation };
     }
 
     public static EndpointVisibilitySummary InspectVisibility()
