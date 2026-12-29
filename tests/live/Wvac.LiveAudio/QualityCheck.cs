@@ -77,8 +77,15 @@ internal static class QualityCheck
         {
             if (frame < 0) return false;
             int pos = 2 * (index & 3);
-            return Math.Abs(history[pos] - Send(cable, frame, 0, false, original)) <= 2 &&
-                   Math.Abs(history[pos + 1] - Send(cable, frame, 1, false, original)) <= 2;
+            // Loud shared-mode playback showed ~1.5% attenuation. Allow this
+            // only for timing recognition. Fixed-window meters still use raw PCM.
+            bool Recognized(int channel)
+            {
+                int sent = Send(cable, frame, channel, false, original);
+                int tolerance = original ? 2 : 2 + Math.Abs(sent) / 50;
+                return Math.Abs(history[pos + channel] - sent) <= tolerance;
+            }
+            return Recognized(0) && Recognized(1);
         }
 
         bool Sync(int frame)
@@ -337,22 +344,25 @@ internal static class QualityCheck
 
     public static bool SelfTest()
     {
-        static Analysis Simulate(int slip, bool original = false)
+        static Analysis Simulate(int slip, bool original = false, double scale = 1)
         {
             var a = new Analysis(1, 11, false, original);
             for (int i = 0; i < 11 * Rate; ++i)
             {
                 int frame = i + (i >= 2 * Rate ? slip : 0);
-                short Sample(int channel) => Send(1, frame, channel, false, original);
+                short Sample(int channel) => (short)Math.Round(Send(1, frame, channel, false, original) * scale);
                 a.Sample(Sample(0), Sample(1), 0);
             }
             return a;
         }
         var clean = Simulate(0);
         var quiet = Simulate(0, true);
+        var attenuated = Simulate(0, scale: .985);
         var drop = Simulate(1);
         var duplicate = Simulate(-1);
-        return quiet.Matched == Window && quiet.FailedWindows == 0 &&
+        return attenuated.Matched == Window && attenuated.FailedWindows == 1 &&
+            attenuated.MaxGain < .995 && attenuated.MinSnr < 60 &&
+            quiet.Matched == Window && quiet.FailedWindows == 0 &&
             Math.Abs(quiet.ReferenceRatio * Gain - 1) < 1e-8 &&
             Math.Abs(clean.ReferenceRatio - 1) < 1e-5 &&
             clean.WindowCount == 1 && clean.FailedWindows == 0 &&
