@@ -30,8 +30,7 @@ internal static class LiveAudioRunner
         2 * CaptureSession.MaximumQueueMetadataBytes;
 
     public static async Task<LiveAudioReport> RunAsync(EndpointSet endpoints,
-        DefaultEndpointSnapshot defaults, VerifyOptions options, CancellationToken cancellationToken,
-        Func<bool>? endpointAttestationGuard = null)
+        DefaultEndpointSnapshot defaults, VerifyOptions options, CancellationToken cancellationToken)
     {
         var results = new List<object>();
         var lastProcessedFrames = 0L;
@@ -41,10 +40,6 @@ internal static class LiveAudioRunner
         foreach (var requestedCase in options.Cases)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (endpointAttestationGuard is not null && !endpointAttestationGuard())
-            {
-                return AttestationFailure(options, results);
-            }
             LiveAudioReport result;
             string stage = "prepare";
             try
@@ -78,12 +73,6 @@ internal static class LiveAudioRunner
             lastUnbiasedElapsedSeconds = result.UnbiasedElapsedSeconds;
             lastStopResidualPassed = result.StopResidualPassed;
             results.Add(result.PublicDetails);
-            if (endpointAttestationGuard is not null && !endpointAttestationGuard())
-            {
-                return AttestationFailure(options, results,
-                    lastProcessedFrames, lastSystemMonotonicElapsedSeconds,
-                    lastUnbiasedElapsedSeconds, lastStopResidualPassed);
-            }
             var defaultsUnchanged = TryReadDefaultsUnchanged(defaults);
             if (defaultsUnchanged is null)
             {
@@ -112,35 +101,12 @@ internal static class LiveAudioRunner
             }
         }
 
-        if (endpointAttestationGuard is not null && !endpointAttestationGuard())
-        {
-            return AttestationFailure(options, results,
-                lastProcessedFrames, lastSystemMonotonicElapsedSeconds,
-                lastUnbiasedElapsedSeconds, lastStopResidualPassed);
-        }
-
         return new LiveAudioReport(ExitCode.Success, "verify_pass",
             new { mode = options.Mode, seconds = options.Seconds,
                 requested_seconds = options.Seconds, streaming = true, cases = results },
             lastProcessedFrames, lastSystemMonotonicElapsedSeconds,
             lastUnbiasedElapsedSeconds, lastStopResidualPassed);
     }
-
-    private static LiveAudioReport AttestationFailure(VerifyOptions options,
-        IReadOnlyList<object> results, long processedFrames = 0,
-        double systemMonotonicElapsedSeconds = 0,
-        double unbiasedElapsedSeconds = 0, bool stopResidualPassed = false) =>
-        new(ExitCode.PrerequisiteFailure,
-        "endpoint_attestation_failure", new
-        {
-            mode = options.Mode,
-            seconds = options.Seconds,
-            requested_seconds = options.Seconds,
-            streaming = true,
-            endpoint_attestation_stable = false,
-            cases = results
-        }, processedFrames, systemMonotonicElapsedSeconds,
-        unbiasedElapsedSeconds, stopResidualPassed);
 
     private static bool? TryReadDefaultsUnchanged(DefaultEndpointSnapshot defaults)
     {
@@ -198,7 +164,7 @@ internal static class LiveAudioRunner
         captureB.Start();
         await Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken).ConfigureAwait(false);
 
-        var clock = ProofClock.Start();
+        var clock = PlaybackClock.Start();
         stage("render_a_start");
         playbackA?.Start();
         stage("render_b_start");
@@ -253,7 +219,7 @@ internal static class LiveAudioRunner
             playbackFramesA, playbackFramesB);
         if (s1 is null) return strict;
 
-        // Preserve the protected receipt schema and the original exit status.
+        // Report S1 separately from the strict measurements and exit status.
         var diagnostic = JsonSerializer.SerializeToNode(strict.PublicDetails)!.AsObject();
         diagnostic["strict_pass"] = strict.ExitCode == ExitCode.Success;
         diagnostic["s1"] = JsonSerializer.SerializeToNode(s1);
@@ -547,7 +513,7 @@ internal static class LiveAudioRunner
     };
 
     private static int DiagnosticBytes(VerifyOptions options) =>
-        !options.SelectorFromStdin && !options.Exclusive && options.Seconds == 12
+        !options.Exclusive && options.Seconds == 12
             ? S1Measurement.MaximumBytes : 0;
 
     private static double? Finite(double? value)
@@ -1008,27 +974,27 @@ internal sealed class CaptureSession : IDisposable
     }
 }
 
-internal readonly record struct ProofElapsed(
+internal readonly record struct PlaybackElapsed(
     double SystemMonotonicElapsedSeconds,
     double UnbiasedElapsedSeconds);
 
-internal readonly record struct ProofClock(long StopwatchStart, ulong UnbiasedStart)
+internal readonly record struct PlaybackClock(long StopwatchStart, ulong UnbiasedStart)
 {
-    public static ProofClock Start()
+    public static PlaybackClock Start()
     {
         if (!OperatingSystem.IsWindows() ||
             !NativeClock.QueryUnbiasedInterruptTime(out var unbiasedStart))
             throw new InvalidOperationException("Unbiased system clock is unavailable.");
-        return new ProofClock(Stopwatch.GetTimestamp(), unbiasedStart);
+        return new PlaybackClock(Stopwatch.GetTimestamp(), unbiasedStart);
     }
 
-    public ProofElapsed Stop()
+    public PlaybackElapsed Stop()
     {
         var stopwatchEnd = Stopwatch.GetTimestamp();
         if (!NativeClock.QueryUnbiasedInterruptTime(out var unbiasedEnd) ||
             unbiasedEnd < UnbiasedStart)
-            return new ProofElapsed(double.NaN, double.NaN);
-        return new ProofElapsed(
+            return new PlaybackElapsed(double.NaN, double.NaN);
+        return new PlaybackElapsed(
             (double)(stopwatchEnd - StopwatchStart) / Stopwatch.Frequency,
             (unbiasedEnd - UnbiasedStart) / 10_000_000d);
     }

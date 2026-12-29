@@ -1,7 +1,4 @@
-using System.Buffers.Binary;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
-using System.Text;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
@@ -241,24 +238,6 @@ internal sealed class EndpointSet : IDisposable
 
     public MMDevice this[EndpointRole role] => _devices[role];
 
-    internal bool MatchesResolvedIdentities(
-        IReadOnlyDictionary<EndpointRole, string> identities) =>
-        identities.Count == Contract.Count && Contract.Keys.All(role =>
-            identities.TryGetValue(role, out var identity) &&
-            _devices.TryGetValue(role, out var device) &&
-            StringComparer.OrdinalIgnoreCase.Equals(identity, device.ID));
-
-    internal static EndpointSet FromAttested(Dictionary<EndpointRole, MMDevice> devices)
-    {
-        if (devices.Count != Contract.Count || Contract.Keys.Any(role => !devices.ContainsKey(role)))
-        {
-            throw new ArgumentException("The attested endpoint set must contain every fixed role.",
-                nameof(devices));
-        }
-
-        return new EndpointSet(devices, true, true, true, true, true);
-    }
-
     // Friendly names are presentation strings and may include the adapter name.
     internal static EndpointRole? SelectRole(string? description, DataFlow flow)
     {
@@ -283,7 +262,7 @@ internal sealed class EndpointSet : IDisposable
         Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
         Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted" &&
         Environment.GetEnvironmentVariable("GITHUB_REPOSITORY") == "fukamin-lab/win-audio-loopback" &&
-        Environment.GetEnvironmentVariable("GITHUB_REF") == "refs/heads/work/first-sound" &&
+        Environment.GetEnvironmentVariable("GITHUB_REF") == "refs/heads/work/s3-slim" &&
         Environment.GetEnvironmentVariable("WVAC_S1_PROBE") == "1";
 
     internal object? HostedNames => HostedProbe ? _devices.ToDictionary(
@@ -556,11 +535,6 @@ internal sealed class DefaultEndpointSnapshot : IDisposable
         _ids = ids;
     }
 
-    public static DefaultEndpointSnapshot Take()
-    {
-        return TakeStrict();
-    }
-
     public static DefaultEndpointSnapshot TakeStrict()
     {
         return TakeCore();
@@ -588,11 +562,6 @@ internal sealed class DefaultEndpointSnapshot : IDisposable
         }
     }
 
-    public bool IsUnchanged()
-    {
-        return IsUnchangedStrict();
-    }
-
     public bool IsUnchangedStrict()
     {
         var unchanged = true;
@@ -605,48 +574,6 @@ internal sealed class DefaultEndpointSnapshot : IDisposable
             }
         }
         return unchanged;
-    }
-
-    public string CreateDigest(ReadOnlySpan<byte> key)
-    {
-        var keyCopy = key.ToArray();
-        try
-        {
-            using var hmac = new HMACSHA256(keyCopy);
-            foreach (var pair in _ids.OrderBy(pair => (int)pair.Key.Flow).ThenBy(pair => (int)pair.Key.Role))
-            {
-                var valueBytes = pair.Value is null ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(pair.Value);
-                var header = new byte[7];
-                header[0] = checked((byte)(int)pair.Key.Flow);
-                header[1] = checked((byte)(int)pair.Key.Role);
-                header[2] = pair.Value is null ? (byte)0 : (byte)1;
-                BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(3), valueBytes.Length);
-
-                hmac.TransformBlock(header, 0, header.Length, null, 0);
-                if (valueBytes.Length > 0)
-                {
-                    hmac.TransformBlock(valueBytes, 0, valueBytes.Length, null, 0);
-                }
-
-                CryptographicOperations.ZeroMemory(header);
-                CryptographicOperations.ZeroMemory(valueBytes);
-            }
-
-            hmac.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
-            var hash = hmac.Hash!;
-            try
-            {
-                return Convert.ToHexString(hash);
-            }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(hash);
-            }
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(keyCopy);
-        }
     }
 
     private static string? TryGetDefaultId(MMDeviceEnumerator enumerator, DataFlow flow, Role role)

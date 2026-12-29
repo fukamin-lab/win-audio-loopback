@@ -1,7 +1,7 @@
 name: first-sound
 on:
   push:
-    branches: [work/first-sound]
+    branches: [work/s3-slim]
 
 permissions:
   contents: read
@@ -183,7 +183,7 @@ jobs:
           }
           $before = Get-Content -Raw evidence/consent.json | ConvertFrom-Json
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -cne 'fukamin-lab/win-audio-loopback' -or
-              $env:GITHUB_REF -cne 'refs/heads/work/first-sound' -or [Environment]::OSVersion.Version.Build -ne 26100 -or
+              $env:GITHUB_REF -cne 'refs/heads/work/s3-slim' -or [Environment]::OSVersion.Version.Build -ne 26100 -or
               (Get-CimInstance Win32_OperatingSystem).ProductType -ne 3 -or
               $before.machine -ne 'Allow' -or $before.desktop -ne 'Allow' -or $before.user -ne 'Deny' -or
               $before.audio_capture -ne 'DeniedByUser' -or $before.session_zero -ne $false) { throw 'Unexpected recording baseline' }

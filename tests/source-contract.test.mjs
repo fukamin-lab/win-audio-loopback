@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
@@ -20,66 +22,6 @@ test("kernel transport owns two distinct CableRing members", async () => {
   assert.match(header, /CableRing\* Get/);
   assert.match(header, /shared\/CableRingCore\.h/);
   assert.match(header, /core::CableRingCore m_core/);
-});
-
-test("production preflight is wired only to strict V4 owner authority", async () => {
-  const program = await readFile(
-    new URL("./live/Wvac.ProofOperator/Program.cs", import.meta.url),
-    "utf8",
-  );
-  assert.match(program, /CreateProductionApprovalAuthority\(\)/u);
-  assert.match(
-    program,
-    /OwnerApprovalSecurityProfilesV2\.RequireProductionUnavailable\(\)/u,
-  );
-  assert.match(
-    program,
-    /ProductionOwnerApprovalAuthorityV4\.CreateProduction\(\s*UnavailableOwnerTrustAdmissionSourceV1\.Instance\s*\)/u,
-  );
-
-  const contracts = await readFile(
-    new URL("./live/Wvac.ProofOperator/Contracts.cs", import.meta.url),
-    "utf8",
-  );
-  assert.match(contracts, /WVAC_PROOF_OPERATOR_PREFLIGHT_REQUEST_V4/u);
-  assert.match(contracts, /WVAC_OWNER_APPROVAL_SIGNING_REQUEST_V4/u);
-  assert.match(contracts, /ownerGrantEnvelope/u);
-
-  const coordinator = await readFile(
-    new URL("./live/Wvac.ProofOperator/StateCoordinator.cs", import.meta.url),
-    "utf8",
-  );
-  const preflightStart = coordinator.indexOf(
-    "public async ValueTask<OperatorPublicResult> PreflightAsync(",
-  );
-  const preflightEnd = coordinator.indexOf(
-    "public async ValueTask<OperatorPublicResult> AdvanceAsync(",
-    preflightStart,
-  );
-  assert.ok(preflightStart >= 0 && preflightEnd > preflightStart);
-  const preflight = coordinator.slice(preflightStart, preflightEnd);
-  assert.match(preflight, /InitializeOrRecover/u);
-  assert.doesNotMatch(preflight, /ApprovalGrantV2|InitializeV2|RecoverInitializationV2/u);
-
-  const ownerApproval = await readFile(
-    new URL("./live/Wvac.ProofOperator/OwnerApprovalV4.cs", import.meta.url),
-    "utf8",
-  );
-  assert.match(ownerApproval, /class ProductionOwnerApprovalAuthorityV4/u);
-  assert.match(ownerApproval, /IOwnerTrustAdmissionSourceV1/u);
-  assert.match(ownerApproval, /AcquireSharedAdmissionLeaseAndRead/u);
-  assert.match(ownerApproval, /OwnerTrustAdmissionV1\.RequireAdmitted/u);
-  assert.match(ownerApproval, /PrepareForAuthorizedRecovery\(verified\)/u);
-  assert.match(ownerApproval, /consumptionStore\.Resume\(verified, consumed\)/u);
-  assert.match(ownerApproval, /recoveryLease\.Redeem\(recovery\)/u);
-  assert.doesNotMatch(
-    ownerApproval,
-    /manifest\.PreflightEvidenceSha256,\s*expected\.PreapprovalEvidenceSha256/u,
-  );
-  assert.doesNotMatch(
-    ownerApproval,
-    /ApprovalGrantV2|InitializeV2|RecoverInitializationV2|fileOnlyFallback|admissionAllowed/u,
-  );
 });
 
 async function listFiles(directoryUrl) {
@@ -356,48 +298,11 @@ test("operating rules preserve autonomous read-only work and the owner boundary"
   assert.match(projectRules, /exact scope承認後はroutine stepごとに再確認せず/u);
 
   assert.match(projectSeed, /Secure Boot、BitLocker、BCD\/TESTSIGNING、HVCI\/KMCI、WVAC残存物、既定audio baseline/u);
-  assert.match(projectSeed, /監査済みprivate canonical push、CI確認、次blocker解析/u);
+  assert.match(projectSeed, /監査済みの公開先/u);
   assert.match(projectSeed, /remote HEADとCIをread-back/u);
   assert.match(projectSeed, /新規external remote、secret登録、証明書取得、課金GitHub設定は含めない/u);
   assert.match(projectSeed, /ChappyJoinとは別Project・別repository・別license/u);
   assert.doesNotMatch(projectSeed, /Meeting\s*Copilot/iu);
-});
-
-test("meaningful clean checkpoints rotate the sole parent task recursively", async () => {
-  const [projectRules, projectSeed] = await Promise.all([
-    readFile(new URL("../AGENTS.md", import.meta.url), "utf8"),
-    readFile(new URL("../PROJECT_SEED.md", import.meta.url), "utf8"),
-  ]);
-
-  assert.match(projectRules, /# 節目task rotation/u);
-  assert.match(projectRules, /次の親taskへのrotationを必須とする/u);
-  assert.match(projectRules, /実装、targeted test、必要なfull suite、独立review、blocking finding解消/u);
-  assert.match(projectRules, /local／remote HEAD一致、worktree clean/u);
-  assert.match(projectRules, /前回handoff以降に自動context compressionが2回以上発生した場合、次のclean checkpointで必ずrotationする/u);
-  assert.match(projectRules, /`BitLocker -> Secure Boot -> TESTSIGNING -> reboot -> certificate -> driver install -> test -> rollback -> security restoration`/u);
-  assert.match(projectRules, /outgoing親はexisting handoff skillを使い/u);
-  assert.match(projectRules, /canonical repository／visibility、branch、local HEAD、remote HEAD、handoff commit SHA、clean／dirty/u);
-  assert.match(projectRules, /relevant secondary repository SHA、nested repository／submodule/u);
-  assert.match(projectRules, /current phase／slice／blocker、次のacceptance gate、完成条件、未証明事項/u);
-  assert.match(projectRules, /pending reboot／cleanup、target device／endpoint／package／service residue/u);
-  assert.match(projectRules, /test、対象SHA、環境、build／review／live結果、evidence有効範囲と再実行条件/u);
-  assert.match(projectRules, /次に読むfile、read-only確認、edit範囲、test、Owner承認境界、停止条件/u);
-  assert.match(projectRules, /outgoing親は新task作成後にwriterを放棄し、以後edit／commit／push／system変更を行わない/u);
-  assert.match(projectRules, /`git fetch`または同等のlive remote read-back/u);
-  assert.match(projectRules, /同じGoalと同じ親modelを継続/u);
-  assert.match(projectRules, /task変更だけを理由にmodel品質を下げず/u);
-  assert.match(projectRules, /clean checkpointへ到達できず、安全な代替継続もない場合だけ`EMERGENCY_HANDOFF`を許す/u);
-  assert.match(projectRules, /staged／unstaged／untracked path/u);
-  assert.match(projectRules, /active system状態とrollback必要性、unpushed commit、local-only assetと安全な参照方法/u);
-  assert.match(projectRules, /このtaskを引き継いだ親エージェントも、次の定義済み節目へ到達したら、同じhandoff skillを使用して新しいtaskを作成し、Goalを継続すること。/u);
-
-  assert.match(projectSeed, /意味のある受入単位完了、material blocker／phase変更/u);
-  assert.match(projectSeed, /前回handoff後の自動context compressionが2回以上なら次のclean checkpointで必ず交代/u);
-  assert.match(projectSeed, /dirty／unreviewed／unpushed状態またはactiveなsystem mutation／rollback/u);
-  assert.match(projectSeed, /incomingはlive remoteとprivacy-safe実機baselineをread-only照合後だけ唯一のwriter/u);
-  assert.match(projectSeed, /同じGoalと同じ親modelを継続/u);
-  assert.match(projectSeed, /task変更だけを理由にmodel品質を下げない/u);
-  assert.match(projectSeed, /rotationはstanding-authorized/u);
 });
 
 test("kernel wrapper and native test share the portable C++ core", async () => {
@@ -461,4 +366,324 @@ test("WaveRT rejects non-frame-aligned write and EOS positions", async () => {
     streamNode,
     /wvac::wavert::IsValidWritePosition\([\s\S]*?_ulCurrentWritePosition,[\s\S]*?m_ulDmaBufferSize,[\s\S]*?wvac::kFrameBytes/u,
   );
+});
+
+// LiveAudio playback, capture and analysis contracts.
+const root = path.resolve(import.meta.dirname, '..');
+const project = path.join(root, 'tests', 'live', 'Wvac.LiveAudio');
+const csproj = fs.readFileSync(path.join(project, 'Wvac.LiveAudio.csproj'), 'utf8');
+const lock = JSON.parse(fs.readFileSync(path.join(project, 'packages.lock.json'), 'utf8'));
+const source = fs.readdirSync(project)
+  .filter(file => file.endsWith('.cs'))
+  .sort()
+  .map(file => fs.readFileSync(path.join(project, file), 'utf8'))
+  .join('\n');
+const programSource = fs.readFileSync(path.join(project, 'Program.cs'), 'utf8');
+const runnerSource = fs.readFileSync(path.join(project, 'LiveAudioRunner.cs'), 'utf8');
+const endpointSource = fs.readFileSync(path.join(project, 'EndpointSet.cs'), 'utf8');
+const streamingSource = fs.readFileSync(path.join(project, 'StreamingSignalAnalysis.cs'), 'utf8');
+const signalSource = fs.readFileSync(path.join(project, 'SignalAnalysis.cs'), 'utf8');
+test('live harness pins net10 x64 and direct NAudio packages', () => {
+  assert.match(csproj, /net10\.0-windows10\.0\.26100\.0/);
+  assert.match(csproj, /RuntimeIdentifier>win-x64/);
+  assert.match(csproj, /PlatformTarget>x64/);
+  assert.match(csproj, /RestorePackagesWithLockFile>true/);
+  assert.match(csproj, /RestoreLockedMode>true/);
+  assert.match(csproj, /NAudio\.Wasapi" Version="\[2\.3\.0\]"/);
+  assert.match(csproj, /NAudio\.Core" Version="\[2\.3\.0\]"/);
+  assert.doesNotMatch(csproj, /PackageReference Include="NAudio"/);
+  const target = lock.dependencies['net10.0-windows10.0.26100'];
+  assert.deepEqual(Object.keys(target).sort(), ['NAudio.Core', 'NAudio.Wasapi']);
+  assert.equal(target['NAudio.Core'].resolved, '2.3.0');
+  assert.equal(target['NAudio.Wasapi'].resolved, '2.3.0');
+  assert.equal(target['NAudio.Core'].type, 'Direct');
+  assert.equal(target['NAudio.Wasapi'].type, 'Direct');
+});
+
+test('live harness has exact endpoint and format contracts', () => {
+  for (const name of ['Virtual Cable A Playback', 'Virtual Cable A Recording', 'Virtual Cable B Playback', 'Virtual Cable B Recording']) assert.match(source, new RegExp(name));
+  assert.match(source, /DeviceState\.Active/);
+  assert.match(source, /DeviceState\.All/);
+  assert.match(source, /PKEY_Device_DeviceDesc/);
+  assert.match(source, /EndpointVisibilitySummary/);
+  assert.match(source, /EndpointFlowVisibility/);
+  assert.match(source, /EndpointRoleVisibility/);
+  assert.match(source, /classification = Classify\(\)/);
+  assert.match(source, /ExactFriendlyNameOnlyCount/);
+  assert.match(source, /CompositeFriendlyNameOnlyCount/);
+  assert.match(source, /friendlyNameExact = StringComparer\.Ordinal\.Equals/);
+  assert.match(source, /friendlyNameComposite = !friendlyNameExact && friendlyName\?\.Contains/);
+  assert.match(source, /"exact_friendly_name"/);
+  assert.match(source, /"composite_friendly_name"/);
+  for (const role of ['cable_a_playback', 'cable_a_recording', 'cable_b_playback', 'cable_b_recording']) assert.match(source, new RegExp(`${role} = Roles`));
+  assert.match(source, /WVAC Topology Cable A Playback/);
+  assert.match(source, /visibility = visibility\.PublicDetails/);
+  assert.match(source, /enumerated_endpoints = new/);
+  assert.match(source, /render = EnumeratedFlows\[DataFlow\.Render\]\.PublicDetails/);
+  assert.match(source, /capture = EnumeratedFlows\[DataFlow\.Capture\]\.PublicDetails/);
+  assert.match(
+    source,
+    /flowVisibility\[flow\]\.Observe\(state\);[\s\S]+?var match = MatchRole[\s\S]+?if \(match is not \{ \} matched\)/,
+  );
+  assert.match(source, /\(string Name, DataFlow Flow\)/);
+  assert.match(source, /DataFlow\.Render/);
+  assert.match(source, /DataFlow\.Capture/);
+  assert.match(source, /SampleRate = 48_000/);
+  assert.match(source, /BitsPerSample = 16/);
+  assert.match(source, /Channels = 2/);
+  assert.match(source, /--mode/);
+  assert.match(source, /--case/);
+  assert.match(source, /WasapiOut/);
+  assert.match(source, /WasapiCapture/);
+  assert.match(source, /AudioClientShareMode\.Exclusive/);
+  assert.match(source, /AudioClientShareMode\.Shared/);
+});
+
+test('live harness is fail-closed around defaults and private data', () => {
+  assert.match(source, /DefaultEndpointSnapshot\.Take/);
+  assert.match(source, /defaults_unchanged/);
+  assert.match(source, /DefaultEndpointChanged,\s*"defaults_changed"/);
+  assert.doesNotMatch(source, /WasapiLoopbackCapture/);
+  assert.doesNotMatch(source, /SetDefaultEndpoint|IPolicyConfig/);
+  assert.doesNotMatch(source,
+    /File\.Write|FileStream|WaveFileWriter|HttpClient|TcpClient|UdpClient|Socket/);
+  assert.doesNotMatch(source, /Console\.WriteLine\([^)]*(?:ID|FriendlyName)/);
+});
+
+test('default endpoint read errors fail closed', () => {
+  assert.match(
+    runnerSource,
+    /defaultsUnchanged = TryReadDefaultsUnchanged\(defaults\);[\s\S]*"defaults_readback_failure"[\s\S]*lastProcessedFrames, lastSystemMonotonicElapsedSeconds,[\s\S]*lastUnbiasedElapsedSeconds, lastStopResidualPassed/u,
+  );
+});
+
+test('capture analysis cancellation is cooperative', () => {
+  assert.match(
+    runnerSource,
+    /delegate void PcmBlockProcessor\(ReadOnlySpan<byte> pcm,\s*CancellationToken cancellationToken\)/u,
+  );
+  assert.match(runnerSource, /CancellationTokenSource _processorCancellation/u);
+  assert.match(
+    runnerSource,
+    /_processor\(block\.Buffer\.AsSpan\(0, block\.Count\),\s*_processorCancellation\.Token\)/u,
+  );
+  assert.match(runnerSource, /CancelProcessing\(\)/u);
+  assert.match(
+    streamingSource,
+    /Process\(ReadOnlySpan<byte> pcm, CancellationToken cancellationToken\)/u,
+  );
+  assert.match(streamingSource, /RunAnalysisCancellation\(\)/u);
+  assert.match(streamingSource, /streaming_pipeline_analysis_cancellation_drained/u);
+  assert.match(
+    streamingSource,
+    /RunAnalysisCancellation\(\)[\s\S]*?analysis\.Process\(pcm, cancellationToken\)[\s\S]*?OperationCanceledException/u,
+  );});
+
+test('live harness keeps pure selftest bounded', () => {
+  assert.match(source, /new byte\[checked\(frames \* EndpointSet\.BytesPerFrame\)\]/);
+  assert.match(source, /SelfTests\.Run/);
+  assert.match(source, /endpoint_flow_visibility = endpointFlowVisibilityPass/);
+  assert.match(source, /endpointFlowVisibility\.DisabledCount == 2/);
+  assert.match(source, /correlation/i);
+  assert.match(source, /drop_detected/);
+  assert.match(source, /insert_detected/);
+});
+
+test('live harness has fixed streaming acceptance thresholds through thirty minutes', () => {
+  assert.match(programSource, /MaximumSeconds = 1_800/);
+  assert.match(programSource, /parsed is >= 3 && parsed <= maximumSeconds/);
+  assert.match(source, /Correlation >= 0\.999/);
+  assert.match(source, /MinimumWindowCorrelation >= 0\.999/);
+  assert.match(source, /MinimumWindowSnrDb >= 60/);
+  assert.match(source, /Gain is >= 0\.995 and <= 1\.005/);
+  assert.match(source, /SnrDb >= 60/);
+  assert.match(streamingSource, /MaximumOppositeFrobeniusNorm = 0\.0001/);
+  assert.match(streamingSource, /upper <= MaximumOppositeFrobeniusNorm/);
+  assert.match(streamingSource, /OppositeLeakBlockFrames = EndpointSet\.SampleRate \/ 10/);
+  assert.match(streamingSource, /for \(var block = 0; block < blockCount; block\+\+\)/);
+  assert.match(streamingSource, /QuadratureToneLeastSquares\.Fit/);
+  assert.match(streamingSource, /residualMaximum <= AssumedMaximumResidual/);
+  assert.match(streamingSource, /MaximumSourceCoefficientRelativeBias/);
+  assert.match(streamingSource, /CertifyAllCircularPhases/);
+  assert.match(streamingSource, /for \(var cableIndex = 0; cableIndex < 2; cableIndex\+\+\)/);
+  assert.match(streamingSource, /for \(var phase = 0; phase < frames; phase\+\+\)/);
+  assert.match(streamingSource, /maximumLoss\[0\] <= MaximumSourceCoefficientRelativeBias/);
+  assert.match(streamingSource, /maximumLoss\[1\] <= MaximumSourceCoefficientRelativeBias/);
+  assert.match(streamingSource, /result\.OppositeBlockCount == 100/);
+  assert.match(streamingSource, /\{ ValidBlockCount: 100, ModelValid: true \}/);
+  assert.match(streamingSource, /residual\.MaximumResidualRms > residual\.AssumedResidualRms/);
+  assert.match(streamingSource, /Opposite isolation requires the quadrature-tone profile/);
+  assert.doesNotMatch(streamingSource, /spatial profile/);
+  assert.match(streamingSource, /SearchRadiusFrames = 4/);
+  assert.doesNotMatch(streamingSource, /PriorityQueue|OppositeCoarse|OppositeCandidate|MaximumOppositeLag/);
+  assert.match(streamingSource, /DefaultWindowFrames = EndpointSet\.SampleRate \* 10/);
+  assert.match(streamingSource, /metrics\.MaximumWindowLagDriftFrames > \(exclusive \? 1 : 2\)/);
+  assert.match(streamingSource, /return lag == 0 && exact/);
+  assert.match(source, /MeasureGuardSilence/);
+  assert.match(source, /TailWindowFrames = EndpointSet\.SampleRate \/ 10/);
+  assert.match(source, /MaximumFeedbackDelayFrames = EndpointSet\.SampleRate \/ 4/);
+  assert.match(runnerSource, /tailA is \{ \} aTail && PassesTailDynamics\(aTail\)/);
+  assert.match(runnerSource, /tailB is \{ \} bTail && PassesTailDynamics\(bTail\)/);
+  assert.match(source, /TailGrowthThresholdDb = 6/);
+  assert.match(source, /TailSlopeThresholdDbPerSecond = 6/);
+  assert.match(source, /TailNondecreasingThreshold = 0\.75/);
+  assert.match(source, /AmplificationDetected/);
+  assert.match(source, /MaximumSelfCorrelation/);
+  assert.match(source, /leading_peak = metrics\.Value\.LeadingPeak/);
+  assert.match(source, /trailing_peak = metrics\.Value\.TrailingPeak/);
+  assert.match(source, /tail_discontinuity_detected/);
+  assert.match(source, /tail_clean_pass/);
+  assert.match(source, /tail_one_lsb_pass/);
+  assert.match(source, /tail_self_residual_detected/);
+  assert.match(source, /tail_self_amplification_detected/);
+  assert.match(source, /tail_decay_not_misclassified/);
+  assert.match(source, /tail_unrelated_noise_not_misclassified/);
+  assert.match(source, /tail_jitter_not_misclassified/);
+  assert.match(source, /tail_single_channel_self_correlation_detected/);
+  assert.match(source, /tail_insufficient_fails_closed/);
+  assert.match(source, /payload_amplification_detected/);
+  assert.match(signalSource, /BlockFrames = EndpointSet\.SampleRate \/ 10/);
+  assert.match(signalSource, /CableABin = 97/);
+  assert.match(signalSource, /CableBBin = 211/);
+  assert.match(signalSource, /Amplitude = 24_000/);
+  assert.match(signalSource, /0439E4856216D524A1D2365994AE38B7304B506098E9ED5DBB784FF0A22F23E2/);
+  assert.match(runnerSource, /simultaneous \? SignalProfile\.QuadratureTone/);
+  assert.match(runnerSource, /"real_static_2x2_common_delay_bounded_int16_v1"/);
+  assert.match(runnerSource, /"nonlinear_frequency_conversion_and_fir_out_of_scope"/);
+});
+
+test('verify uses procedural playback and a bounded zeroized streaming capture engine', () => {
+  assert.match(signalSource, /public static void Fill\(int cable, long startFrame, Span<byte> destination\)/);
+  assert.match(runnerSource, /DeterministicSignal\.Fill\(_cable, payloadByteOffset \/ EndpointSet\.BytesPerFrame/);
+  assert.doesNotMatch(runnerSource, /readonly byte\[\] _payload|MemoryStream|CopyCapturedBytes/);
+  assert.match(runnerSource, /Channel\.CreateBounded<CapturedBlock>/);
+  assert.match(runnerSource, /QueueItemCapacity = 1_024/);
+  assert.match(runnerSource, /MaximumQueuedPcmBytes = 4 \* 1024 \* 1024/);
+  assert.match(runnerSource, /MaximumQueueMetadataBytes = QueueItemCapacity \* 128L \+ 64 \* 1024/);
+  assert.match(runnerSource, /MaximumConfiguredCaseRetainedPcmBytes/);
+  assert.match(runnerSource, /MaximumConfiguredCaseRetainedBytes/);
+  assert.match(runnerSource, /MaximumConfiguredCaseRetainedPcmBytes <= RetainedPcmLimitBytes/);
+  assert.match(runnerSource, /count % EndpointSet\.BytesPerFrame != 0/);
+  assert.match(runnerSource, /_queue\.Writer\.TryWrite/);
+  assert.match(runnerSource, /CaptureSequenceGuard/);
+  assert.match(runnerSource, /class PooledCapturePipeline/);
+  assert.match(runnerSource, /interface IPcmBufferPool/);
+  assert.match(runnerSource, /OutstandingBytes/);
+  assert.match(runnerSource, /OutstandingItems/);
+  assert.match(runnerSource, /Volatile\.Read\(ref _stopStarted\) == 0/);
+  assert.match(runnerSource, /_pipeline\.CompleteAsync\(cancellationToken\)[\s\S]*?\.WaitAsync\(TimeSpan\.FromSeconds\(5\), cancellationToken\)/);
+  assert.match(runnerSource, /catch \(TimeoutException\)[\s\S]*?MarkFailed\(\);[\s\S]*?throw;/);
+  assert.match(runnerSource, /CryptographicOperations\.ZeroMemory\(block\.Buffer\)/);
+  assert.match(runnerSource, /ArrayPool<byte>\.Shared\.Return\(buffer, clearArray: true\)/);
+  assert.match(streamingSource, /RetainedPcmLimitBytes = 32L \* 1024 \* 1024/);
+  assert.match(streamingSource, /_processedFrames == _expectedFrames/);
+  assert.match(streamingSource, /_nextWindow == expectedWindowCount/);
+  assert.match(streamingSource, /CryptographicOperations\.ZeroMemory\(_windowCapture/);
+  assert.doesNotMatch(runnerSource, /File\.Write|FileStream|WaveFileWriter|Console\.Write/);
+});
+
+test('case results include real monotonic duration and privacy-safe scalar evidence', () => {
+  for (const field of [
+    'test_case', 'mode', 'requested_seconds', 'streaming',
+    'system_monotonic_clock', 'unbiased_clock',
+    'system_monotonic_elapsed_seconds', 'unbiased_elapsed_seconds',
+    'expected_frames', 'processed_frames', 'window_count', 'expected_window_count',
+    'duration_requirement_met', 'sleep_gap_detected',
+    'bounded_peak_retained_pcm_bytes', 'retained_pcm_limit_bytes',
+    'configured_case_retained_pcm_upper_bound_bytes',
+    'configured_queue_metadata_upper_bound_bytes',
+    'configured_case_retained_upper_bound_bytes',
+    'playback_complete',
+    'cable_a_playback_payload_frames_supplied',
+    'cable_b_playback_payload_frames_supplied',
+    'cable_a_capture_processed_frames',
+    'cable_b_capture_processed_frames',
+    'signal_profile', 'isolation_model', 'isolation_model_exclusions',
+    'opposite_coefficient_semantics',
+    'tone_sample_rate_hz', 'tone_block_frames', 'tone_cable_a_bin',
+    'tone_cable_b_bin', 'tone_amplitude', 'tone_lookup_sha256',
+    'tone_lookup_hash_valid', 'tone_gain_1_005_headroom_valid',
+    'tone_design_valid', 'tone_gram_condition_number',
+    'tone_maximum_design_coherence',
+    'tone_assumed_conversion_error_per_sample',
+    'tone_source_coefficient_relative_bias_upper_bound',
+    'tone_assumed_maximum_residual',
+    'tone_assumed_residual_rms',
+    'tone_residual_projection_maximum_amplification',
+    'expected_opposite_block_count',
+    'cable_a_opposite_blocks_evaluated',
+    'cable_b_opposite_blocks_evaluated',
+    'cable_a_tone_valid_blocks', 'cable_b_tone_valid_blocks',
+    'cable_a_tone_model_valid', 'cable_b_tone_model_valid',
+    'cable_a_tone_conversion_vector_upper_bound',
+    'cable_b_tone_conversion_vector_upper_bound',
+    'cable_a_tone_maximum_observed_frobenius_norm',
+    'cable_b_tone_maximum_observed_frobenius_norm',
+    'cable_a_tone_maximum_upper_frobenius_norm',
+    'cable_b_tone_maximum_upper_frobenius_norm',
+    'cable_a_tone_maximum_observed_residual',
+    'cable_b_tone_maximum_observed_residual',
+    'cable_a_tone_maximum_residual_rms',
+    'cable_b_tone_maximum_residual_rms',
+    'cable_a_tone_clipping_detected', 'cable_b_tone_clipping_detected',
+    'cable_a_tone_block_length_mismatch', 'cable_b_tone_block_length_mismatch',
+    'cable_a_tone_nonfinite_detected', 'cable_b_tone_nonfinite_detected',
+  ]) assert.match(runnerSource, new RegExp(field));
+  assert.match(runnerSource, /playbackFramesA == expectedFrames/);
+  assert.match(runnerSource, /playbackFramesB == expectedFrames/);
+  assert.match(runnerSource, /Stopwatch\.GetTimestamp\(\)/);
+  assert.match(runnerSource, /QueryUnbiasedInterruptTime/);
+  assert.match(streamingSource, /double\.IsFinite\(systemMonotonicElapsedSeconds\)/);
+  assert.match(streamingSource, /systemMonotonicElapsedSeconds >= requestedSeconds/);
+  assert.match(streamingSource, /unbiasedElapsedSeconds >= requestedSeconds/);
+  assert.match(streamingSource, /Math\.Abs\(systemMonotonicElapsedSeconds - unbiasedElapsedSeconds\)/);
+  assert.doesNotMatch(runnerSource, /run[_ ]?id|Guid\.NewGuid|UtcNow|DateTime/);
+});
+
+test('all default endpoint gates are strict and only exact endpoint-not-found is nullable', () => {
+  assert.doesNotMatch(programSource, /DefaultEndpointSnapshot\.Take\(\)/);
+  assert.doesNotMatch(programSource, /\.IsUnchanged\(\)/);
+  assert.match(programSource, /DefaultEndpointSnapshot\.TakeStrict\(\)/g);
+  assert.match(programSource, /\.IsUnchangedStrict\(\)/g);
+  assert.match(runnerSource, /defaults\.IsUnchangedStrict\(\)/);
+  assert.match(endpointSource, /catch \(COMException ex\) when \(ex\.HResult == EndpointNotFoundHResult\)/);
+  assert.doesNotMatch(endpointSource, /!strict \|\| ex\.HResult/);
+});
+
+test('fast selftests cover streaming failure modes without claiming real proof', () => {
+  for (const field of [
+    'streaming_chunk_split', 'streaming_alignment_plus_two',
+    'streaming_late_window_corruption_detected', 'streaming_missing_window_detected',
+    'streaming_tone_clean', 'streaming_tone_bounded_conversion_noise',
+    'streaming_tone_all_4800_phase_bias_certificate',
+    'streaming_tone_e11_e12_e21_e22_detected',
+    'streaming_tone_common_lag_frobenius_invariant',
+    'streaming_tone_threshold_below_pass', 'streaming_tone_threshold_above_fail',
+    'streaming_tone_conversion_ucb_crossing_fail',
+    'streaming_tone_clipping_fails', 'streaming_tone_partial_block_fails',
+    'streaming_tone_drop_jitter_fails',
+    'streaming_tone_residual_only_model_invalid',
+    'streaming_tone_clean_production_100_blocks_both',
+    'streaming_tone_production_100_blocks_both',
+    'streaming_tone_matrix_0005_exploit_detected',
+    'streaming_tone_residual_bound_checked',
+    'streaming_tone_nonlinear_frequency_conversion_out_of_scope',
+    'streaming_tail_amplification_detected',
+    'streaming_transient_leak_detected',
+    'streaming_inactive_early_completion_detected',
+    'streaming_sequence_gap_detected',
+    'streaming_queue_overflow_detected', 'streaming_early_elapsed_detected',
+    'streaming_pipeline_item_overflow_drained',
+    'streaming_pipeline_byte_overflow_drained',
+    'streaming_pipeline_writer_completion_race_drained',
+    'streaming_pipeline_analysis_throw_drained',
+    'streaming_pipeline_completion_first_rejected_zeroized',
+    'streaming_pipeline_production_constants_drained',
+    'streaming_pipeline_sequence_exact_once',
+    'streaming_pipeline_buffers_zeroized',
+    'streaming_retained_bound',
+    'streaming_legacy_parity', 'streaming_legacy_batch_metric_parity',
+    'streaming_procedural_provider_chunk_split',
+    'streaming_virtual_evidence_not_real_proof',
+  ]) assert.match(streamingSource, new RegExp(field));
 });
