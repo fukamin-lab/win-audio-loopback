@@ -9,6 +9,9 @@ namespace wvac
     constexpr ULONG kBitsPerSample = 16;
     constexpr ULONG kChannelCount = 2;
     constexpr ULONG kFrameBytes = 4;
+    // KS volume is in signed 1/65536 dB units. Preserve the old capture grid.
+    constexpr long kCaptureStep = 98304; // 1.5 dB
+    constexpr long kCaptureMinimum = -96 * 65536;
     constexpr ULONG kCapacityMilliseconds = 250;
     constexpr ULONG kCapacityBytes =
         (kSamplesPerSecond * kFrameBytes * kCapacityMilliseconds) / 1000;
@@ -69,11 +72,17 @@ namespace wvac
         _IRQL_requires_max_(DISPATCH_LEVEL)
         CableStatistics GetStatistics() noexcept;
 
+        // Node IDs repeat on the two filters. Keep their state on the cable.
+        long RecordingControl(bool mute, ULONG channel) noexcept;
+        void SetRecordingControl(bool mute, ULONG channel, long value) noexcept;
+
     private:
         KSPIN_LOCK m_lock;
         UCHAR* m_storage;
         ULONG m_blockReasons;
         core::CableRingCore m_core;
+        long m_level[kChannelCount]{};
+        bool m_muted[kChannelCount]{};
     };
 
     class VirtualCableTransport final

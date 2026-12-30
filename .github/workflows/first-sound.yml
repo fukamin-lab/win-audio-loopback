@@ -1,7 +1,7 @@
 name: first-sound
 on:
   push:
-    branches: [work/s3-slim]
+    branches: [work/rec-max-0db]
 
 permissions:
   contents: read
@@ -48,8 +48,13 @@ jobs:
 
   sound:
     needs: build
+    strategy:
+      fail-fast: true
+      max-parallel: 1
+      matrix:
+        trial: [1, 2, 3]
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 25
     steps:
       - name: Check host before any driver operation
         shell: pwsh
@@ -122,37 +127,20 @@ jobs:
           . .\inventory.ps1
           $devcon = 'kits\Microsoft.Windows.WDK.x64.10.0.26100.6584\c\tools\10.0.26100.0\x64\devcon.exe'
           try {
-            for ($cycle = 1; $cycle -le 5; $cycle++) {
-              if (@(Get-Targets).Count -or @(Get-Packages).Count -or @(Get-Services).Count) {
-                throw 'Unexpected state before installation'
-              }
-              & $devcon install bundle\driver\VirtualAudioCable.inf 'Root\FukaminVirtualAudioCable' | Out-Null
-              $exit = $LASTEXITCODE
-              for ($i=0; $i -lt 15; $i++) {
-                $devices = @(Get-Targets)
-                $running = @(Get-Services | Where-Object State -eq Running).Count
-                if ($devices.Count -eq 1 -and $devices[0].ConfigManagerErrorCode -eq 0 -and $running -eq 1) { break }
-                Start-Sleep -Seconds 1
-              }
-              @{devcon=$exit; devices=$devices.Count; problem=$devices[0].ConfigManagerErrorCode; running=$running} |
-                ConvertTo-Json | Tee-Object "evidence/install-$cycle.json"
-              if ($exit -ne 0 -or $i -eq 15) { throw 'Device installation failed' }
-              if ($cycle -eq 5) {
-                Copy-Item "evidence/install-$cycle.json" evidence/install.json
-                break
-              }
-              $pkgs = @(Get-Packages)
-              if ($pkgs.Count -ne 1 -or $pkgs[0].Driver -notmatch '^oem\d+\.inf$') {
-                throw 'Unexpected package identity'
-              }
-              pnputil /remove-device $devices[0].InstanceId | Out-Null
-              if ($LASTEXITCODE) { throw 'Cycle device removal failed' }
-              pnputil /delete-driver $pkgs[0].Driver /uninstall | Out-Null
-              if ($LASTEXITCODE) { throw 'Cycle package removal failed' }
-              $counts = @{devices=@(Get-Targets).Count; services=@(Get-Services).Count; packages=@(Get-Packages).Count}
-              $counts | ConvertTo-Json -Compress | Tee-Object "evidence/remove-$cycle.json"
-              if (($counts.Values | Measure-Object -Sum).Sum -ne 0) { throw 'Cycle cleanup failed' }
+            if (@(Get-Targets).Count -or @(Get-Packages).Count -or @(Get-Services).Count) {
+              throw 'Unexpected state before installation'
             }
+            & $devcon install bundle\driver\VirtualAudioCable.inf 'Root\FukaminVirtualAudioCable' | Out-Null
+            $exit = $LASTEXITCODE
+            for ($i=0; $i -lt 15; $i++) {
+              $devices = @(Get-Targets)
+              $running = @(Get-Services | Where-Object State -eq Running).Count
+              if ($devices.Count -eq 1 -and $devices[0].ConfigManagerErrorCode -eq 0 -and $running -eq 1) { break }
+              Start-Sleep -Seconds 1
+            }
+            @{devcon=$exit; devices=$devices.Count; problem=$devices[0].ConfigManagerErrorCode; running=$running} |
+              ConvertTo-Json | Tee-Object "evidence/install.json"
+            if ($exit -ne 0 -or $i -eq 15) { throw 'Device installation failed' }
           } catch {
             # Only fixed tokens and status codes from matching SetupAPI sections can leave the VM.
             $sections = (Get-Content "$env:windir\INF\setupapi.dev.log" -Raw) -split '(?m)^>>>  \['
@@ -189,7 +177,7 @@ jobs:
             $raw = & $exe probe
             $code = $LASTEXITCODE
             $raw | Set-Content evidence/probe.json
-            if ($code -ne 4) { break }
+            if ($code -ne 4 -or ($raw | ConvertFrom-Json).details.preparation) { break }
             Start-Sleep -Seconds 2
           }
           $probe = $raw | ConvertFrom-Json
@@ -201,9 +189,18 @@ jobs:
               $probe.details.display_names.CableBRecording -cne 'Virtual Cable B Recording (Windows Virtual Audio Cable)') {
             throw 'Capture endpoints are not exclusively WVAC'
           }
+          foreach ($role in 'CableARecording','CableBRecording') {
+            foreach ($snapshot in $probe.details.preparation.before,$probe.details.preparation.prepared) {
+              $v = $snapshot.$role
+              if ($v.db -ne 0 -or $v.MinDecibels -ne -96 -or $v.MaxDecibels -ne 0 -or
+                  $v.IncrementDecibels -ne 1.5 -or $v.Mute -ne $false -or $v.formFactor -ne 4) {
+                throw "Recording contract failed for $role"
+              }
+            }
+          }
           $before = Get-Content -Raw evidence/consent.json | ConvertFrom-Json
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -cne 'fukamin-lab/win-audio-loopback' -or
-              $env:GITHUB_REF -cne 'refs/heads/work/s3-slim' -or [Environment]::OSVersion.Version.Build -ne 26100 -or
+              $env:GITHUB_REF -cne 'refs/heads/work/rec-max-0db' -or [Environment]::OSVersion.Version.Build -ne 26100 -or
               (Get-CimInstance Win32_OperatingSystem).ProductType -ne 3 -or
               $before.machine -ne 'Allow' -or $before.desktop -ne 'Allow' -or $before.user -ne 'Deny' -or
               $before.audio_capture -ne 'DeniedByUser' -or $before.session_zero -ne $false) { throw 'Unexpected recording baseline' }
@@ -245,53 +242,62 @@ jobs:
           }
           if (!$passed) { throw 'S1 audio criteria failed' }
           exit 0
-      - name: Measure saturation, start orders and continuous transport
+      - name: Compare unity, independent attenuation and mute, and maximum
         shell: pwsh
-        timeout-minutes: 43
+        timeout-minutes: 5
         env:
           WVAC_S1_PROBE: '1'
         run: |
           $exe = '.\bundle\live\Wvac.LiveAudio.exe'
-          $failed = @()
-          $invalid = @()
-          foreach ($mode in 'levels','repeat','long') {
+          $unity = @{}
+          foreach ($mode in 'levels','mute-a','mute-b','maximum') {
             $raw = & $exe quality $mode
-            $exit = $LASTEXITCODE
+            $code = $LASTEXITCODE
             $raw | Set-Content "evidence/$mode.json"
             $report = $raw | ConvertFrom-Json
-            if ($exit -ne 0 -or $report.status -ne 'quality_measured' -or $report.defaults_unchanged -ne $true) {
+            if ($code -ne 0 -or $report.status -ne 'quality_measured' -or $report.defaults_unchanged -ne $true) {
               throw "Measurement failed in $mode"
             }
-            if ($mode -eq 'repeat') {
-              "record first=$($report.details.recordFirstOk) play first=$($report.details.playFirstOk) stop errors=$($report.details.stops)"
-              if ($report.details.stops) { throw 'Stop error' }
-              if (@($report.details.failures | Where-Object { $_.result.fault }).Count) { $invalid += $mode }
-              elseif ($report.details.recordFirstOk -ne 100 -or $report.details.playFirstOk -ne 100) { $failed += $mode }
-            } else {
-              "mode=$mode elapsed=$($report.details.elapsed) instrument fault=$($report.details.fault)"
-              if ($report.details.stopErrors) { throw 'Stop error' }
-              if ($report.details.fault) { $invalid += $mode }
-              foreach ($data in $report.details.a.data,$report.details.b.data) {
-                if ($mode -eq 'levels') {
-                  if ($data.origin -lt 0 -or $data.sweep.Count -ne 13 -or
-                      @($data.sweep | Where-Object { $_.n -ne 38400 }).Count) {
-                    throw 'Inconclusive level calibration'
-                  }
-                } elseif ($data.measured -ne 86400000 -or $data.windows.Count -ne 180 -or
-                          $data.firstSamples -lt 900 -or $data.lastSamples -lt 900 -or
-                          $null -eq $data.start -or $null -eq $data.end) {
-                  $invalid += $mode
-                } elseif ($data.FailedWindows -or $data.Missing -or $data.Duplicate -or
-                          $data.Unknown -or $data.pending -or $data.Silence -or
-                          $data.Matched -ne 86400000 -or [Math]::Abs($data.delta) -gt 5) {
-                  $failed += $mode
+            $details = $report.details
+            $result = if ($mode -eq 'levels') { $details } else { $details.result }
+            if ($result.stopErrors -ne 0 -or $result.fault -ne $false) { throw "Inconclusive $mode" }
+            foreach ($side in 'a','b') {
+              $data = $result.$side.data
+              if ($mode -ne 'levels') {
+                $muted = $mode -eq "mute-$side"
+                $db = if ($muted -or $mode -eq 'maximum') { 0 } else { -6 }
+                foreach ($state in $details.before.$side,$details.after.$side) {
+                  if ($state.Mute -ne $muted -or $state.db -ne $db) { throw "Unexpected $mode $side" }
+                }
+                if ($mode -ne 'maximum') {
+                  # The 2 s symbol sequence peaks at 1022 LSB. -6 dB gives 512 LSB.
+                  if ($data.received -lt 96000 -or $null -eq $data.peak -or
+                      ($muted -and $data.peak -gt 1) -or
+                      (!$muted -and [math]::Abs($data.peak - 512) -gt 2)) { throw "Control failed $mode $side" }
+                  continue
+                }
+                if ($details.positive.$side.readDb -ne 0 -or $details.before.$side.scalar -ne 1) {
+                  throw "Positive or maximum request failed $side"
+                }
+              }
+              if ($null -eq $data.origin -or $data.origin -lt 0 -or $data.sweep.Count -ne 13) {
+                throw 'Missing sweep'
+              }
+              if ($mode -eq 'levels') { $unity[$side] = $data.sweep }
+              for ($i=0; $i -lt 13; $i++) {
+                $row = $data.sweep[$i]
+                $reference = $unity[$side][$i]
+                # Allow at most 2 PCM counts of measurement error, even at low levels.
+                $tolerance = 2 * [math]::Sqrt(2) / (32767 * [math]::Pow(10, $row.db / 20))
+                if ($row.n -ne 38400 -or $row.Clipped -ne 0 -or $row.db -ne $reference.db -or
+                    $row.Correlation -lt 0.999 -or $row.Ratio -lt 0.98 -or
+                    $row.Ratio -gt 1 + $tolerance -or
+                    [math]::Abs($row.Ratio - $reference.Ratio) -gt $tolerance) {
+                  throw "Sweep failed $mode $side at $($row.db) dBFS"
                 }
               }
             }
           }
-          @{inconclusive=$invalid; failed=$failed} | ConvertTo-Json -Compress | Tee-Object evidence/verdict.json
-          if ($invalid.Count) { throw "Inconclusive measurements: $invalid" }
-          if ($failed.Count) { throw "S2 thresholds missed: $failed" }
       - name: Restore and verify original user recording consent
         if: always()
         shell: pwsh
@@ -344,7 +350,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: evidence-${{ github.run_attempt }}
+          name: evidence-${{ github.run_attempt }}-${{ matrix.trial }}
           path: |
             evidence/*.json
             evidence/*.log

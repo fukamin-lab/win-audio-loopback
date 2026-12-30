@@ -262,7 +262,7 @@ internal sealed class EndpointSet : IDisposable
         Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
         Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted" &&
         Environment.GetEnvironmentVariable("GITHUB_REPOSITORY") == "fukamin-lab/win-audio-loopback" &&
-        Environment.GetEnvironmentVariable("GITHUB_REF") == "refs/heads/work/s3-slim" &&
+        Environment.GetEnvironmentVariable("GITHUB_REF") == "refs/heads/work/rec-max-0db" &&
         Environment.GetEnvironmentVariable("WVAC_S1_PROBE") == "1";
 
     internal object? HostedNames => HostedProbe ? _devices.ToDictionary(
@@ -270,6 +270,17 @@ internal sealed class EndpointSet : IDisposable
 
     internal object? HostedLevels => HostedProbe ? _devices.ToDictionary(
         pair => pair.Key.ToString(), pair => pair.Value.AudioEndpointVolume.MasterVolumeLevel) : null;
+
+    internal object? Preparation { get; private init; }
+
+    internal static object Snapshot(MMDevice device)
+    {
+        var v = device.AudioEndpointVolume;
+        var range = v.VolumeRange;
+        return new { db = v.MasterVolumeLevel, scalar = v.MasterVolumeLevelScalar, v.Mute,
+            range.MinDecibels, range.MaxDecibels, range.IncrementDecibels,
+            formFactor = device.Properties[PropertyKeys.PKEY_AudioEndpoint_FormFactor].Value };
+    }
 
     public static EndpointSet FindAndValidate(bool prepareHostedVolume = false)
     {
@@ -316,17 +327,25 @@ internal sealed class EndpointSet : IDisposable
         }
 
         var formatSupported = selected.Count == Contract.Count && selected.Values.All(SupportsContractFormat);
+        object? preparation = null;
         if (prepareHostedVolume && HostedProbe && formatSupported && duplicateFree)
         {
-            foreach (var device in selected.Values.Where(device => !IsVolumeReady(device)))
+            var captures = InspectVisibility().EnumeratedFlows[DataFlow.Capture];
+            if (captures.TotalCount != 2 || captures.ActiveCount != 2)
+                throw new InvalidOperationException();
+            object Levels() => selected.ToDictionary(p => p.Key.ToString(), p => Snapshot(p.Value));
+            var before = Levels();
+            foreach (var device in selected.Values)
             {
                 var volume = device.AudioEndpointVolume;
-                volume.MasterVolumeLevelScalar = 1.0f;
+                volume.MasterVolumeLevel = 0f;
                 volume.Mute = false;
             }
+            preparation = new { before, prepared = Levels() };
         }
         var volumeReady = selected.Count == Contract.Count && selected.Values.All(IsVolumeReady);
-        return new EndpointSet(selected, exactNames, exactFlows, formatSupported, volumeReady, duplicateFree);
+        return new EndpointSet(selected, exactNames, exactFlows, formatSupported, volumeReady, duplicateFree)
+            { Preparation = preparation };
     }
 
     public static EndpointVisibilitySummary InspectVisibility()
@@ -503,7 +522,7 @@ internal sealed class EndpointSet : IDisposable
         try
         {
             var volume = device.AudioEndpointVolume;
-            return !volume.Mute && volume.MasterVolumeLevelScalar >= 0.99f;
+            return !volume.Mute && volume.MasterVolumeLevel == 0f;
         }
         catch (COMException)
         {

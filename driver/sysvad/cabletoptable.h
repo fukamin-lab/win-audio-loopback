@@ -45,6 +45,26 @@ static PKSDATARANGE CableTopoBridgeDataRangePointers[] =
     &CableTopoBridgeDataRange[0],
 };
 
+NTSTATUS PropertyHandler_Recording(_In_ PPCPROPERTY_REQUEST request);
+
+static PCPROPERTY_ITEM RecordingVolumeProperties[] =
+{
+    { &KSPROPSETID_Audio, KSPROPERTY_AUDIO_VOLUMELEVEL, KSPROPERTY_TYPE_ALL, PropertyHandler_Recording },
+};
+static PCPROPERTY_ITEM RecordingMuteProperties[] =
+{
+    { &KSPROPSETID_Audio, KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_ALL, PropertyHandler_Recording },
+};
+DEFINE_PCAUTOMATION_TABLE_PROP(RecordingVolumeAutomation, RecordingVolumeProperties);
+DEFINE_PCAUTOMATION_TABLE_PROP(RecordingMuteAutomation, RecordingMuteProperties);
+
+enum { WVAC_VOLUME, WVAC_MUTE };
+static PCNODE_DESCRIPTOR RecordingNodes[] =
+{
+    { 0, &RecordingVolumeAutomation, &KSNODETYPE_VOLUME, NULL },
+    { 0, &RecordingMuteAutomation, &KSNODETYPE_MUTE, NULL },
+};
+
 #define DECLARE_CABLE_PLAYBACK_TOPOLOGY(Prefix, EndpointName)                     \
 static PCPIN_DESCRIPTOR Prefix##TopoPins[] =                                      \
 {                                                                                 \
@@ -125,8 +145,9 @@ static PCPIN_DESCRIPTOR Prefix##TopoPins[] =                                    
 };                                                                                \
 static PCCONNECTION_DESCRIPTOR Prefix##TopoConnections[] =                        \
 {                                                                                 \
-    { PCFILTER_NODE, KSPIN_TOPO_MIC_ELEMENTS,                                     \
-      PCFILTER_NODE, KSPIN_TOPO_BRIDGE },                                         \
+    { PCFILTER_NODE, KSPIN_TOPO_MIC_ELEMENTS, WVAC_VOLUME, 1 },                    \
+    { WVAC_VOLUME, 0, WVAC_MUTE, 1 },                                             \
+    { WVAC_MUTE, 0, PCFILTER_NODE, KSPIN_TOPO_BRIDGE },                           \
 };                                                                                \
 static PCFILTER_DESCRIPTOR Prefix##TopoFilterDescriptor =                         \
 {                                                                                 \
@@ -135,7 +156,7 @@ static PCFILTER_DESCRIPTOR Prefix##TopoFilterDescriptor =                       
     SIZEOF_ARRAY(Prefix##TopoPins),                                                \
     Prefix##TopoPins,                                                             \
     sizeof(PCNODE_DESCRIPTOR),                                                     \
-    0, NULL,                                                                      \
+    SIZEOF_ARRAY(RecordingNodes), RecordingNodes,                                  \
     SIZEOF_ARRAY(Prefix##TopoConnections),                                         \
     Prefix##TopoConnections,                                                      \
     0, NULL                                                                       \

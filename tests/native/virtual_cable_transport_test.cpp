@@ -64,6 +64,34 @@ int main()
         return 5;
     }
 
+    constexpr ULONG all = static_cast<ULONG>(-1);
+    constexpr long db = 65536;
+    const UCHAR full[] = { 0xff, 0x7f, 0x00, 0x80 };
+    auto capture = [&]() {
+        return cableA->Write(full, sizeof(full)) == STATUS_SUCCESS &&
+               cableA->Read(outputA, sizeof(outputA)) == STATUS_SUCCESS;
+    };
+    if (cableA->RecordingControl(false, 0) || cableB->RecordingControl(false, 1) ||
+        !capture() || !Equal(outputA, full, 4)) return 12;
+    cableA->SetRecordingControl(false, all, -6 * db);
+    cableA->SetRecordingControl(true, 1, 1);
+    const UCHAR reduced[] = { 0x26, 0x40, 0, 0 }; // round(32767 * 10^-0.3)
+    if (!capture() || !Equal(outputA, reduced, 4) ||
+        cableA->RecordingControl(false, 1) != -6 * db ||
+        cableB->RecordingControl(false, 0) || cableB->RecordingControl(true, 1)) return 13;
+    cableA->SetRecordingControl(false, all, 30 * db);
+    cableA->SetRecordingControl(true, all, 0);
+    if (cableA->RecordingControl(false, 0) || cableA->RecordingControl(false, 1) ||
+        !capture() || !Equal(outputA, full, 4)) return 14;
+    cableA->SetRecordingControl(false, 0, -2147483647L - 1);
+    if (cableA->RecordingControl(false, 0) != -96 * db) return 15;
+    for (long level = -96 * db; level <= 0; level += kCaptureStep)
+    {
+        cableA->SetRecordingControl(false, all, level);
+        if (cableA->RecordingControl(false, 0) != level ||
+            cableA->RecordingControl(false, 1) != level || !capture()) return 16;
+    }
+
     cableA->SetBlockReason(CableBlockReason::ContentProtection, TRUE);
     cableA->SetBlockReason(CableBlockReason::AdapterUnavailable, TRUE);
     cableA->SetBlockReason(CableBlockReason::ContentProtection, FALSE);

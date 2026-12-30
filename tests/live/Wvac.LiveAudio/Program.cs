@@ -19,7 +19,7 @@ internal static class Program
             return args[0].ToLowerInvariant() switch
             {
                 "selftest" when args.Length == 1 => RunSelfTest(),
-                "quality" when args is [_, "levels" or "repeat" or "long"] && EndpointSet.HostedProbe =>
+                "quality" when args is [_, "levels" or "maximum" or "mute-a" or "mute-b" or "repeat" or "long"] && EndpointSet.HostedProbe =>
                     Emit(ExitCode.Success, "quality_measured", true, QualityCheck.Run(args[1])),
                 "probe" when args.Length == 1 => RunProbe(),
                 "verify" => await RunVerifyAsync(args[1..])
@@ -81,6 +81,7 @@ internal static class Program
                 exact_names = endpoints.ExactNames,
                 display_names = endpoints.HostedNames,
                 levels = endpoints.HostedLevels,
+                preparation = endpoints.Preparation,
                 exact_flows = endpoints.ExactFlows,
                 format_supported = endpoints.FormatSupported,
                 volume_ready = endpoints.VolumeReady,

@@ -220,10 +220,11 @@ function validateFourRoleContract(candidate) {
     ],
     flowCount: 2,
     communicationCount: 2,
-    connections: [[
-      'PCFILTER_NODE', 'KSPIN_TOPO_MIC_ELEMENTS',
-      'PCFILTER_NODE', 'KSPIN_TOPO_BRIDGE',
-    ]],
+    connections: [
+      ['PCFILTER_NODE', 'KSPIN_TOPO_MIC_ELEMENTS', 'WVAC_VOLUME', '1'],
+      ['WVAC_VOLUME', '0', 'WVAC_MUTE', '1'],
+      ['WVAC_MUTE', '0', 'PCFILTER_NODE', 'KSPIN_TOPO_BRIDGE'],
+    ],
     descriptorHookup: [
       'Prefix##TopoPins', 'Prefix##TopoConnections',
       'Prefix##TopoPins', 'Prefix##TopoPins',

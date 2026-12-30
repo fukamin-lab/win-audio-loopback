@@ -43,7 +43,8 @@ NTSTATUS
 PropertyHandler_BasicSupportVolume
 (
     _In_  PPCPROPERTY_REQUEST   PropertyRequest,
-    _In_  ULONG                 MaxChannels
+    _In_  ULONG                 MaxChannels,
+    _In_  ULONG                 Step = VOLUME_STEPPING_DELTA
 );
 
 NTSTATUS

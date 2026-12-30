@@ -8,7 +8,6 @@ namespace Wvac.LiveAudio;
 internal static class QualityCheck
 {
     const int Rate = 48_000, Block = 480, Window = 10 * Rate;
-    const double Gain = 31.622776601683793; // Observed recording endpoint +30 dB.
     static readonly double[] Levels = [-48, -36, -32, -31, -30.5, -30, -29.5, -29, -24, -18, -12, -6, 0];
     const int Step = Rate / 2;
 
@@ -63,7 +62,7 @@ internal static class QualityCheck
         readonly short[] history = new short[8];
         readonly List<object> windows = [];
         Meter left = new(), right = new();
-        int baselinePeak, baselineN;
+        int baselinePeak, baselineN, peak;
         double baselinePower;
         int received, origin = -1, lag, bad, firstBad, measured;
         public int Missing, Duplicate, Unknown, Silence, Matched, FailedWindows;
@@ -75,8 +74,8 @@ internal static class QualityCheck
         {
             if (frame < 0) return false;
             int pos = 2 * (index & 3);
-            return Math.Abs(history[pos] - Symbol(cable, frame, 0) * Gain) <= 40 &&
-                   Math.Abs(history[pos + 1] - Symbol(cable, frame, 1) * Gain) <= 40;
+            return Math.Abs(history[pos] - Symbol(cable, frame, 0)) <= 2 &&
+                   Math.Abs(history[pos + 1] - Symbol(cable, frame, 1)) <= 2;
         }
 
         bool Sync(int frame)
@@ -88,6 +87,7 @@ internal static class QualityCheck
 
         public void Sample(short l, short r, long ticks)
         {
+            peak = Math.Max(peak, Math.Max(Math.Abs((int)l), Math.Abs((int)r)));
             int pos = 2 * (++received & 3);
             history[pos] = l;
             history[pos + 1] = r;
@@ -120,8 +120,8 @@ internal static class QualityCheck
             }
 
             // Fixed capture windows. A resync never hides a loss from SNR/correlation.
-            left.Add(Symbol(cable, t, 0) * Gain, l);
-            right.Add(Symbol(cable, t, 1) * Gain, r);
+            left.Add(Symbol(cable, t, 0), l);
+            right.Add(Symbol(cable, t, 1), r);
             if (measured % Window == 0)
             {
                 double corr = Math.Min(left.Correlation, right.Correlation);
@@ -140,7 +140,7 @@ internal static class QualityCheck
             if (!Match(frame, received) || bad != 0)
             {
                 if (bad++ == 0) firstBad = t;
-                if (Math.Abs((int)l) <= 40 && Math.Abs((int)r) <= 40) { Silence++; return; }
+                if (Math.Abs((int)l) <= 2 && Math.Abs((int)r) <= 2) { Silence++; return; }
                 if (bad < 4 || (bad > 12 && bad % 480 != 0)) return;
                 int delta = 0;
                 while (delta <= Rate && !Sync(frame + delta) &&
@@ -178,7 +178,7 @@ internal static class QualityCheck
             var end = Median(late);
             return new { baselinePeak, baselineN, baselineRms = baselinePower > 0 ?
                     10 * Math.Log10(baselinePower / baselineN / 1073741824) : (double?)null,
-                cable, received, origin, measured, Matched, Missing, Duplicate,
+                cable, received, peak, origin, measured, Matched, Missing, Duplicate,
                 Unknown, pending = bad, Silence, MinCorrelation, MinSnr, MinGain, MaxGain,
                 FailedWindows, windows, start, end, delta = end - start,
                 firstSamples = early.Count, lastSamples = late.Count,
@@ -321,6 +321,57 @@ internal static class QualityCheck
             fault, stopErrors, a = a.Report(), b = b.Report() };
     }
 
+    static object PositiveRequest(AudioEndpointVolume volume)
+    {
+        // Only a documented range rejection or a clamp to unity is acceptable.
+        int hr = 0;
+        try { volume.MasterVolumeLevel = 6f; }
+        catch (Exception ex) when (ex.HResult == unchecked((int)0x80070057)) { hr = ex.HResult; }
+        return new { requestedDb = 6, hresult = $"0x{hr:X8}", readDb = volume.MasterVolumeLevel };
+    }
+
+    static object Controls(EndpointSet devices, DefaultEndpointSnapshot defaults, string mode)
+    {
+        var a = devices[EndpointRole.CableARecording];
+        var b = devices[EndpointRole.CableBRecording];
+        var va = a.AudioEndpointVolume;
+        var vb = b.AudioEndpointVolume;
+        object State() => new { a = EndpointSet.Snapshot(a), b = EndpointSet.Snapshot(b) };
+        object? positive = null;
+        object before, result, after;
+        try
+        {
+            if (mode == "maximum")
+            {
+                positive = new { a = PositiveRequest(va), b = PositiveRequest(vb) };
+                va.MasterVolumeLevel = vb.MasterVolumeLevel = -6f;
+                if (va.MasterVolumeLevel != -6f || vb.MasterVolumeLevel != -6f)
+                    throw new InvalidOperationException();
+                va.MasterVolumeLevelScalar = vb.MasterVolumeLevelScalar = 1f;
+            }
+            else
+            {
+                var muteA = mode == "mute-a";
+                (muteA ? va : vb).Mute = true;
+                (muteA ? vb : va).MasterVolumeLevel = -6f;
+            }
+            before = State();
+            result = Measure(devices, defaults, mode == "maximum" ? 8 : 2, false, out _, out _);
+            after = State();
+        }
+        finally
+        {
+            foreach (var v in new[] { va, vb })
+            {
+                v.MasterVolumeLevel = 0f;
+                v.Mute = false;
+            }
+        }
+        if (!defaults.IsUnchangedStrict() || !EndpointSet.IsVolumeReady(a) || !EndpointSet.IsVolumeReady(b))
+            throw new InvalidOperationException();
+        return new { positive, before, result, after, restored = State() };
+    }
+
     public static object Run(string mode)
     {
         if (!EndpointSet.HostedProbe) throw new InvalidOperationException();
@@ -332,6 +383,8 @@ internal static class QualityCheck
         {
             using var devices = EndpointSet.FindAndValidate();
             if (!devices.IsComplete) throw new InvalidOperationException();
+            if (mode is "maximum" or "mute-a" or "mute-b")
+                return Controls(devices, defaults, mode);
             return Measure(devices, defaults, mode == "levels" ? 8 : 1801, false, out _, out _);
         }
 
@@ -360,7 +413,7 @@ internal static class QualityCheck
             for (int i = 0; i < 11 * Rate; ++i)
             {
                 int frame = i + (i >= 2 * Rate ? slip : 0);
-                short Sample(int channel) => (short)Math.Round(Symbol(1, frame, channel) * Gain);
+                short Sample(int channel) => Symbol(1, frame, channel);
                 a.Sample(Sample(0), Sample(1), 0);
             }
             return a;

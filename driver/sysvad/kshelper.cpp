@@ -318,7 +318,8 @@ NTSTATUS
 PropertyHandler_BasicSupportVolume
 (
     _In_  PPCPROPERTY_REQUEST   PropertyRequest,
-    _In_  ULONG                 MaxChannels
+    _In_  ULONG                 MaxChannels,
+    _In_  ULONG                 Step
 )
 /*++
 
@@ -381,7 +382,7 @@ Return Value:
             {
                 Range[i].Bounds.SignedMaximum = VOLUME_SIGNED_MAXIMUM;   //   0 dB
                 Range[i].Bounds.SignedMinimum = VOLUME_SIGNED_MINIMUM;   // -96 dB
-                Range[i].SteppingDelta        = VOLUME_STEPPING_DELTA;   //  .5 dB
+                Range[i].SteppingDelta        = Step;
                 Range[i].Reserved             = 0;
             }
 

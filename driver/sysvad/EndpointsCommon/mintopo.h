@@ -85,6 +85,8 @@ public:
 
     IMP_IMiniportTopology;
 
+    NTSTATUS RecordingProperty(_In_ PPCPROPERTY_REQUEST request);
+
     NTSTATUS PropertyHandlerJackDescription
     (
         _In_        PPCPROPERTY_REQUEST                         PropertyRequest,

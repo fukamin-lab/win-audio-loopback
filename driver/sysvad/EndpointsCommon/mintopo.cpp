@@ -1079,6 +1079,50 @@ Return Value:
                     );
 } // PropertyHandler_Topology
 
+NTSTATUS PropertyHandler_Recording(_In_ PPCPROPERTY_REQUEST request)
+{
+    PAGED_CODE();
+    return ((PCMiniportTopology)request->MajorTarget)->RecordingProperty(request);
+}
+
+NTSTATUS CMiniportTopology::RecordingProperty(_In_ PPCPROPERTY_REQUEST request)
+{
+    PAGED_CODE();
+    if ((m_DeviceType != eCableARecordingDevice && m_DeviceType != eCableBRecordingDevice) ||
+        m_DeviceMaxChannels != wvac::kChannelCount)
+        return STATUS_INVALID_DEVICE_REQUEST;
+    const bool mute = request->PropertyItem->Id == KSPROPERTY_AUDIO_MUTE;
+    if (!mute && request->PropertyItem->Id != KSPROPERTY_AUDIO_VOLUMELEVEL)
+        return STATUS_INVALID_DEVICE_REQUEST;
+    if (request->Verb & KSPROPERTY_TYPE_BASICSUPPORT)
+    {
+        static_assert(VOLUME_SIGNED_MINIMUM == wvac::kCaptureMinimum && VOLUME_SIGNED_MAXIMUM == 0,
+            "KS must describe the capture gain table");
+        return mute ? PropertyHandler_BasicSupportMute(request, m_DeviceMaxChannels) :
+            PropertyHandler_BasicSupportVolume(request, m_DeviceMaxChannels, wvac::kCaptureStep);
+    }
+    NTSTATUS status = ValidatePropertyParams(request, sizeof(LONG), sizeof(ULONG));
+    if (!NT_SUCCESS(status)) return status;
+    if (!request->Instance) return STATUS_INVALID_PARAMETER;
+    const ULONG channel = *static_cast<PULONG>(request->Instance);
+    if (channel >= m_DeviceMaxChannels && channel != ALL_CHANNELS_ID)
+        return STATUS_INVALID_PARAMETER;
+    auto cable = m_AdapterCommon->GetCable(m_DeviceType == eCableARecordingDevice ?
+        wvac::CableId::A : wvac::CableId::B);
+    if (!cable) return STATUS_INVALID_DEVICE_STATE;
+    auto value = static_cast<PLONG>(request->Value);
+    if (request->Verb & KSPROPERTY_TYPE_GET)
+    {
+        *value = cable->RecordingControl(mute, channel == ALL_CHANNELS_ID ? 0 : channel);
+        request->ValueSize = sizeof(LONG);
+    }
+    else if (request->Verb & KSPROPERTY_TYPE_SET)
+        cable->SetRecordingControl(mute, channel, *value);
+    else
+        return STATUS_INVALID_DEVICE_REQUEST;
+    return STATUS_SUCCESS;
+}
+
 #pragma code_seg()
 
 //=============================================================================
